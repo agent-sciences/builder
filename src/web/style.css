@@ -1,0 +1,2381 @@
+@font-face {
+  font-family: 'Newsreader';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('./fonts/newsreader-latin.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Newsreader';
+  font-style: italic;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('./fonts/newsreader-latin-italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/inter-latin.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/inter-latin-italic.woff2') format('woff2');
+}
+
+:root {
+  --display: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --green: #004d2a;
+  --green-hover: #0f714b;
+  --orange: #a65d00;
+  --orange-bg: #fbf0e4;
+  --rust: #a7452b;
+  --rust-bg: #fdf1ee;
+  --tint: #f8f1eb;
+  --tint-green: #edf2ef;
+  --ink: #152e2b;
+  --muted: #52645f;
+  --line: #c7d3cd;
+  --surface: #f5f7f6;
+  font-family: var(--sans);
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 15px;
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+button,
+summary {
+  cursor: pointer;
+}
+button {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 12px;
+  background: #fff;
+  font-size: 0.85rem;
+  font-weight: 500;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+button:hover:not(:disabled) {
+  background: var(--tint-green);
+  border-color: #8aa598;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.primary {
+  background: var(--green);
+  color: #fff;
+  border-color: var(--green);
+}
+button.primary:hover:not(:disabled) {
+  background: var(--green-hover);
+  border-color: var(--green-hover);
+}
+button.subtle {
+  border-color: transparent;
+  background: transparent;
+}
+button.small {
+  padding: 4px 9px;
+  font-size: 0.78rem;
+}
+button.danger {
+  color: var(--rust);
+  border-color: #e4bdb2;
+}
+input,
+textarea,
+select {
+  width: 100%;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 0.85rem;
+}
+input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+}
+code {
+  font-family: var(--mono);
+  font-size: 0.82em;
+  background: var(--tint-green);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+a {
+  color: var(--green);
+}
+
+.studio-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--green);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.notice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 16px;
+  font-size: 0.82rem;
+  border-bottom: 1px solid var(--line);
+}
+.notice-bar {
+  background: var(--rust-bg);
+  color: var(--rust);
+}
+
+.edited-dot {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--orange);
+  background: var(--orange-bg);
+  border: 1px solid #e4c096;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.draft-item-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.edited-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--orange-bg);
+  color: var(--orange);
+  border: 1px solid #e4c096;
+}
+.edited-reset-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.edited-reset-btn:hover:not(:disabled) {
+  background: transparent;
+  color: var(--ink);
+}
+
+.workspace {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--tint);
+}
+
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  gap: 10px;
+}
+.empty-state h2 {
+  font-family: var(--display);
+  margin: 0;
+}
+
+/* A workflow the address asked for that could not be opened. It stands where the flow would,
+   so nothing else is mistaken for it. */
+.load-error {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 24px;
+}
+.load-error-title {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 1.4rem;
+}
+.load-error-what {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.load-error-reason {
+  margin: 0;
+  max-width: 34rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.load-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.palette[inert] {
+  opacity: 0.45;
+}
+
+.inspector-head h2 {
+  margin: 2px 0 0;
+  font-family: var(--display);
+  font-size: 1.2rem;
+}
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  line-height: 1.25;
+}
+.crumbs .crumb {
+  font-family: var(--sans);
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: left;
+}
+.crumb-sep {
+  font-family: var(--sans);
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.inspector-help {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.inspector .field > .cap-grid {
+  margin-top: 2px;
+}
+.inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e6ece9;
+}
+.inspector-section h3 {
+  margin: 0;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.inspector-fold {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: var(--surface);
+  font-size: 0.82rem;
+}
+.inspector-fold summary {
+  font-weight: 600;
+}
+.inspector-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.eyebrow {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+}
+.muted {
+  color: var(--muted);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.row > .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.field > span {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.field-compact {
+  max-width: 170px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.row-tight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.stack-tight {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.section-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.83rem;
+}
+.checklist,
+.cap-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.subcard {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.file-chip {
+  font-size: 0.76rem;
+  color: var(--green);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.draft-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 16px;
+  background: var(--tint-green);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.83rem;
+}
+
+.finding-banner {
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 0.81rem;
+  line-height: 1.4;
+}
+.finding-banner.sev-hard {
+  background: var(--rust-bg);
+  border: 1px solid #e4bdb2;
+  color: var(--rust);
+}
+.finding-banner.sev-warning {
+  background: var(--orange-bg);
+  border: 1px solid #e4c096;
+  color: #6b3d04;
+}
+.finding-banner.sev-info {
+  background: var(--tint-green);
+  border: 1px solid #b7cbc0;
+  color: var(--ink);
+}
+
+.mini-code,
+.code-preview {
+  margin: 8px 0 0;
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px;
+  max-height: 300px;
+  overflow: auto;
+}
+
+/* Dialogs use the native <dialog> element, which handles focus and the inert page behind. */
+dialog.modal {
+  background: #fff;
+  color: var(--ink);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  width: min(560px, calc(100vw - 36px));
+  max-width: none;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 0;
+  box-shadow: 0 18px 40px rgba(21, 46, 43, 0.22);
+}
+dialog.modal::backdrop {
+  background: rgba(21, 46, 43, 0.45);
+}
+.modal-body {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+dialog.modal-wide {
+  width: min(760px, calc(100vw - 36px));
+}
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.modal-head h2 {
+  margin: 2px 0 0;
+  font-family: var(--display);
+  font-size: 1.35rem;
+}
+.field-help {
+  margin: -6px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.fold-body {
+  margin-top: 10px;
+}
+/* A line of guidance under a field. */
+.field-hint {
+  margin: -6px 0 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+.input-name-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.input-name-row .field {
+  flex: 1;
+  min-width: 0;
+}
+.retry-row {
+  align-items: flex-end;
+  flex-wrap: nowrap;
+}
+.retry-row > .field:last-child {
+  flex: 0 0 104px;
+}
+/* Text boxes in the inspector grow with what is typed, up to a limit. A browser without
+   field-sizing keeps each box's fixed number of rows. */
+.inspector textarea {
+  field-sizing: content;
+  min-height: calc(3lh + 16px);
+  max-height: calc(14lh + 16px);
+}
+
+/* Share: two choices of equal weight, then publishing as numbered steps. */
+.share-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.share-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.share-choice h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 1.05rem;
+  line-height: 1.25;
+}
+.share-choice p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  flex: 1;
+}
+.publish-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: publish;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.publish-steps > li {
+  counter-increment: publish;
+  position: relative;
+  padding-left: 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.publish-steps > li::before {
+  content: counter(publish);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--tint-green);
+  color: var(--green);
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.publish-steps h3 {
+  margin: 3px 0 0;
+  font-size: 0.95rem;
+}
+.publish-steps p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+.publish-steps .field,
+.publish-steps details,
+.publish-steps pre {
+  align-self: stretch;
+}
+.publish-steps pre {
+  margin: 0;
+}
+.step-wait {
+  font-size: 0.8rem;
+}
+.status-text {
+  font-size: 0.82rem;
+  color: var(--green);
+  font-weight: 500;
+  margin: 0;
+}
+
+/* Flow: a vertical, always-readable diagram. Positions follow from the wiring. */
+.flow-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 22px 18px 72px;
+}
+.flow {
+  position: relative;
+  max-width: 780px;
+  /* A row with more steps than fit side by side makes the whole flow wider, and its container
+     scrolls sideways. Cards and connectors then move together; a row is never wrapped, because
+     connectors are drawn on the assumption that a row is one line. */
+  min-width: min-content;
+  margin: 0 auto;
+}
+.flow-wires {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.flow-wire {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 1.8;
+}
+.flow-wire-retry {
+  stroke: var(--orange);
+  stroke-dasharray: 5 4;
+}
+.flow-rows {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: min-content;
+}
+.flow-row {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 20px;
+  flex-wrap: nowrap;
+}
+.flow-card {
+  flex: 1 1 140px;
+  max-width: 380px;
+  min-width: 140px;
+  background: #fff;
+  border: 1.5px solid var(--line);
+  border-left: 5px solid var(--green);
+  border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(21, 46, 43, 0.06);
+}
+.flow-card.kind-check {
+  border-left-color: var(--orange);
+}
+.flow-card.selected {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(0, 77, 42, 0.16);
+}
+.flow-card.kind-check.selected {
+  border-color: var(--orange);
+  box-shadow: 0 0 0 3px rgba(166, 93, 0, 0.16);
+}
+.flow-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 11px 13px;
+  font-weight: 400;
+}
+.flow-card-main:hover:not(:disabled) {
+  background: var(--surface);
+}
+.flow-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.flow-out {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.flow-name {
+  font-family: var(--display);
+  font-size: 1.14rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.flow-meta {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.flow-task {
+  margin-top: 3px;
+  font-size: 0.85rem;
+  line-height: 1.42;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+}
+.flow-unread {
+  margin-top: 4px;
+  font-size: 0.77rem;
+  font-style: italic;
+  color: var(--orange);
+}
+.flow-finding {
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 0.79rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.flow-finding.sev-hard {
+  background: var(--rust-bg);
+  color: var(--rust);
+}
+.flow-finding.sev-warning {
+  background: var(--orange-bg);
+  color: #6b3d04;
+}
+.flow-finding.sev-info {
+  background: var(--tint-green);
+  color: var(--ink);
+}
+/* Duplicate and Delete float above the selected card, in the gap between rows, so selecting
+   a step never changes a card's height and nothing below it moves. They sit at the left,
+   clear of the connector, its "+" and its label, which run down the middle and to the right. */
+.flow-card {
+  position: relative;
+}
+.flow-card-actions {
+  position: absolute;
+  left: -1px;
+  bottom: calc(100% + 6px);
+  z-index: 6;
+  display: flex;
+  gap: 6px;
+}
+.flow-card-actions button {
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(21, 46, 43, 0.12);
+}
+.flow-label {
+  position: absolute;
+  pointer-events: none;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #254b40;
+  background: rgba(248, 241, 235, 0.95);
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.flow-label-next {
+  transform: translate(10px, -50%);
+}
+.flow-label-gutter {
+  transform: translate(-50%, -50%);
+  max-width: 96px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
+}
+.flow-label-gutter.retry {
+  color: var(--orange);
+  font-weight: 600;
+}
+.flow-insert {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid #8aa598;
+  background: #fff;
+  color: var(--green);
+  font-size: 1rem;
+  line-height: 1;
+}
+.flow-end {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+.flow-add {
+  border-style: dashed;
+  background: transparent;
+  color: var(--green);
+  padding: 8px 18px;
+}
+.step-menu-anchor {
+  position: absolute;
+  z-index: 30;
+}
+.step-menu {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(21, 46, 43, 0.18);
+  padding: 8px;
+  max-height: min(62vh, 560px);
+  overflow-y: auto;
+}
+.step-menu-title {
+  padding: 4px 8px 6px;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+}
+.step-menu-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  padding: 7px 8px;
+}
+.step-menu-main strong {
+  display: block;
+  font-size: 0.86rem;
+}
+.step-menu-main small {
+  display: block;
+  font-size: 0.77rem;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.step-menu-sym {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: var(--tint-green);
+  color: var(--green);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+}
+.step-menu-sym.check {
+  background: var(--orange-bg);
+  color: var(--orange);
+}
+.step-menu-divider {
+  height: 1px;
+  background: var(--line);
+  margin: 6px 4px;
+}
+.step-menu-suggested {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 4px 4px;
+}
+.step-menu-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 77, 42, 0.24);
+  background: var(--tint-green);
+  color: var(--green);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.step-menu-pill:hover,
+.step-menu-pill:focus-visible {
+  background: #dce9e2;
+  border-color: var(--green);
+}
+.step-menu-pill.check {
+  background: var(--orange-bg);
+  color: var(--orange);
+  border-color: rgba(166, 93, 0, 0.26);
+}
+.step-menu-pill.check:hover,
+.step-menu-pill.check:focus-visible {
+  background: #f6e2cb;
+  border-color: var(--orange);
+}
+.flow-sym {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -2px;
+  font-weight: 600;
+  color: var(--green);
+}
+.flow-card.kind-check .flow-sym {
+  color: var(--orange);
+}
+.topo-icon {
+  display: block;
+}
+.boundary-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.boundary-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--tint-green);
+  color: var(--green);
+  border: 1px solid rgba(0, 77, 42, 0.18);
+}
+.field-inline-link {
+  font-size: 0.78rem;
+}
+.run-fast-nudge {
+  font-size: 0.84rem;
+}
+
+.link-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--green);
+  font-size: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+}
+.link-btn:hover:not(:disabled) {
+  background: none;
+}
+
+.run-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.run-copy {
+  flex: 1 1 auto;
+  padding: 11px 22px;
+  font-size: 0.98rem;
+  font-weight: 600;
+}
+.run-actions > button:not(.run-copy) {
+  padding: 11px 14px;
+}
+@media (max-width: 760px) {
+  .flow-scroll {
+    padding: 16px 10px 60px;
+  }
+}
+
+.also-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.also-check-status {
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+.warn-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.warn-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  line-height: 1.4;
+}
+.warn-item.sev-hard {
+  background: var(--rust-bg);
+  color: var(--rust);
+}
+.warn-item.sev-warning {
+  background: var(--orange-bg);
+  color: #6b3d04;
+}
+.warn-item.sev-info {
+  background: var(--surface);
+  color: var(--muted);
+}
+.warn-item .link-btn,
+.warn-scope {
+  font-weight: 600;
+  color: inherit;
+}
+.warn-heading {
+  margin-top: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.warn-none {
+  margin: 0;
+}
+.warn-also {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Editing on a narrow screen: one scrolling column (flow, then the inspector). */
+@media (max-width: 760px) {
+  .share-choices {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Top bar: the workflow's title (which switches workflows), undo and redo, then the platform
+   checks, Share and Run. It is the only chrome above the canvas. */
+.studio-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 14px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  display: inline-flex;
+  flex-shrink: 0;
+  text-decoration: none;
+}
+.title-area {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.title-heading {
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+}
+.title-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-color: transparent;
+  background: transparent;
+  font-family: var(--display);
+  font-size: 1.22rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.title-switch .icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.title-input {
+  width: min(360px, 56vw);
+  padding: 4px 8px;
+  font-family: var(--display);
+  font-size: 1.22rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.icon-btn.title-alert {
+  display: none;
+  flex-shrink: 0;
+  color: var(--rust);
+}
+.icon-btn.title-alert:hover:not(:disabled) {
+  color: var(--rust);
+  background: var(--rust-bg);
+}
+.icon-btn.title-alert.is-warning,
+.icon-btn.title-alert.is-warning:hover:not(:disabled) {
+  color: var(--orange);
+}
+.icon-btn.title-alert.is-warning:hover:not(:disabled) {
+  background: var(--orange-bg);
+}
+.icon {
+  display: block;
+  flex-shrink: 0;
+}
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.icon-btn:hover:not(:disabled) {
+  color: var(--ink);
+}
+.bar-edited {
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+.bar-history {
+  display: flex;
+  gap: 2px;
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.bar-spacer {
+  flex: 1;
+}
+.bar-share,
+.bar-run {
+  flex-shrink: 0;
+}
+.bar-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 16px;
+}
+
+/* The checks chip states whether the workflow is ready on the chosen platform. */
+.checks-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.checks-chip.sev-ok {
+  background: var(--tint-green);
+  color: var(--green);
+  border-color: #9ec0ae;
+}
+.checks-chip.sev-idle {
+  color: var(--muted);
+}
+.checks-chip.sev-warning {
+  background: var(--orange-bg);
+  color: var(--orange);
+  border-color: #e4c096;
+}
+.checks-chip.sev-hard {
+  background: var(--rust-bg);
+  color: var(--rust);
+  border-color: #e4bdb2;
+}
+.checks-chip:hover:not(:disabled) {
+  filter: brightness(0.97);
+}
+.checks-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 12px;
+  z-index: 40;
+  width: min(420px, calc(100vw - 24px));
+  max-height: min(76vh, 620px);
+  overflow-y: auto;
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(21, 46, 43, 0.18);
+  font-size: 0.84rem;
+}
+.checks-panel > .section-row {
+  align-items: flex-end;
+}
+.checks-platform {
+  flex: 1;
+}
+.checks-runs {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.checks-also {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid #e6ece9;
+}
+.checks-also-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.also-check-status.has-problems {
+  color: var(--rust);
+  font-weight: 600;
+}
+
+/* The menu behind the title: every workflow to switch to, then the file actions. */
+.title-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 40;
+  width: 320px;
+  max-height: min(78vh, 640px);
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(21, 46, 43, 0.18);
+  font-size: 0.86rem;
+}
+.menu-source {
+  margin: 2px 8px 0;
+  font-size: 0.78rem;
+}
+.menu-list,
+.menu-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.menu-list + .menu-list,
+.menu-actions,
+.menu-foot {
+  padding-top: 6px;
+  border-top: 1px solid #e6ece9;
+}
+.menu-heading {
+  padding: 4px 8px 2px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+  font-size: 0.86rem;
+}
+.menu-item.active {
+  background: var(--tint-green);
+}
+.menu-item-mark {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 14px;
+  color: var(--green);
+}
+.menu-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-item-name small {
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.draft-item-row {
+  align-items: center;
+  gap: 2px;
+}
+.draft-item-row .menu-item {
+  flex: 1;
+  min-width: 0;
+}
+.draft-delete-btn:hover:not(:disabled) {
+  color: var(--rust);
+  background: var(--rust-bg);
+}
+.group-fold summary {
+  padding: 6px 8px 6px 28px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.menu-foot {
+  display: flex;
+  gap: 14px;
+  padding: 8px 8px 2px;
+  font-size: 0.78rem;
+}
+/* Controls that leave the top bar on a narrow screen are offered here instead. */
+.menu-tools {
+  display: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px 4px 8px;
+  border-bottom: 1px solid #e6ece9;
+}
+.menu-tool-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.menu-tool {
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+}
+.menu-tool-status {
+  display: inline-flex;
+}
+.menu-tool-status.sev-ok {
+  color: var(--green);
+}
+.menu-tool-status.sev-warning {
+  color: var(--orange);
+}
+.menu-tool-status.sev-hard {
+  color: var(--rust);
+}
+.tool-narrow,
+.tool-phone {
+  display: none;
+}
+
+/* Canvas and the right panel. The panel is there only while a step, or the workflow's
+   details, is open; otherwise the flow has the full width. */
+.studio-main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.studio-main.has-panel {
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+.inspector {
+  background: #fff;
+  border-left: 1px solid var(--line);
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.panel-close {
+  margin: -6px -6px -6px 0;
+}
+
+/* Run dialog: inputs, platform, copy, then what to do with the prompt. */
+.run-dialog .modal-body {
+  gap: 14px;
+}
+.run-source {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--orange-bg);
+  color: #5c3605;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.run-dialog .field > span,
+.run-dialog .field label > span {
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.run-dialog textarea,
+.run-dialog .field > select {
+  padding: 9px 10px;
+  font-size: 0.92rem;
+}
+/* An input grows with what is typed, up to a limit, so the copy button stays within reach. */
+.run-input {
+  field-sizing: content;
+  min-height: calc(2lh + 20px);
+  max-height: calc(8lh + 20px);
+  resize: vertical;
+}
+.run-what {
+  margin: -6px 0 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.finding-banner p {
+  margin: 0;
+}
+.finding-banner p + p {
+  margin-top: 4px;
+}
+.next-step {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--tint-green);
+  border: 1px solid #b7cbc0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.next-steps {
+  margin: 6px 0 0;
+  padding-left: 1.3em;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.next-steps a {
+  font-weight: 600;
+}
+.run-preview .preview-switch {
+  margin-top: 8px;
+  font-size: 0.8rem;
+}
+.run-preview .code-preview {
+  max-height: min(46vh, 420px);
+}
+
+@media (max-width: 1100px) {
+  /* The right panel overlays the canvas as a drawer. */
+  .studio-main.has-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .inspector {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 25;
+    width: min(340px, 92vw);
+    box-shadow: -6px 0 22px rgba(21, 46, 43, 0.16);
+  }
+  /* Room to scroll the selected step out from under the drawer, and keep canvas toasts clear of it. */
+  .has-panel .flow-scroll {
+    padding-right: calc(min(340px, 92vw) + 18px);
+  }
+  .has-panel .canvas-status {
+    right: min(340px, 92vw);
+  }
+}
+@media (max-width: 1050px) {
+  /* Undo, redo and Reset move into the title menu. */
+  .bar-history,
+  .bar-edited {
+    display: none;
+  }
+  .menu-tools {
+    display: flex;
+  }
+  .tool-narrow {
+    display: inline-flex;
+  }
+}
+@media (max-width: 760px) {
+  /* One row: the title and Run. Everything else is in the title menu. */
+  .studio-header {
+    padding: 8px 10px;
+  }
+  .title-area {
+    flex: 1;
+  }
+  .bar-rename,
+  .bar-share,
+  .bar-spacer,
+  .checks-chip {
+    display: none;
+  }
+  .icon-btn.title-alert,
+  .tool-phone {
+    display: inline-flex;
+  }
+  .title-switch {
+    font-size: 1.1rem;
+  }
+  .title-menu {
+    width: min(340px, calc(100vw - 20px));
+  }
+  .checks-panel {
+    right: 10px;
+    width: calc(100vw - 20px);
+  }
+  .has-panel .flow-scroll {
+    padding-right: 10px;
+  }
+  .has-panel .canvas-status {
+    right: 0;
+  }
+  /* The right panel covers the screen as a sheet. */
+  .inspector {
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    width: auto;
+    border-left: 0;
+    box-shadow: none;
+    padding-bottom: 28px;
+  }
+  /* So do the Run and Example dialogs. */
+  dialog.modal.run-dialog,
+  dialog.modal.example-dialog {
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .run-dialog .modal-body,
+  .example-dialog .modal-body {
+    padding: 16px;
+  }
+}
+
+/* Milestone 2 / Phase B: unified functional pattern rail, compact cards, and input node. */
+.studio-main {
+  grid-template-columns: 248px minmax(0, 1fr);
+}
+.studio-main.has-panel {
+  grid-template-columns: 248px minmax(0, 1fr) 340px;
+}
+.palette {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 8px;
+  background: #fff;
+  border-right: 1px solid var(--line);
+}
+.palette-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0 4px 2px;
+}
+.palette-title {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.palette-hint {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.palette-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.palette-group-title {
+  padding: 3px 6px 2px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.palette-item {
+  position: relative;
+}
+.palette-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  text-align: left;
+  font-size: 0.82rem;
+  cursor: grab;
+}
+/* A pattern that is picked up and waiting for a slot in the flow. */
+.palette-btn.held {
+  border-color: var(--green);
+  background: var(--tint-green);
+  box-shadow: 0 0 0 3px rgba(0, 77, 42, 0.16);
+}
+.palette-btn.held .palette-name {
+  color: var(--green);
+}
+.palette-btn:active {
+  cursor: grabbing;
+}
+.palette-grip {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: #9ba8a3;
+  transition: color 0.12s;
+}
+.palette-btn:hover .palette-grip,
+.palette-btn:focus-visible .palette-grip {
+  color: var(--green);
+}
+.palette-text {
+  flex: 1;
+  min-width: 0;
+}
+.palette-name {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+/* What the pattern does, at rest: clipped to one crisp line so VERIFY stays above the fold. */
+.palette-help {
+  display: block;
+  margin-top: 1px;
+  font-size: 0.71rem;
+  font-weight: 400;
+  line-height: 1.25;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* When to use a step type, shown on hover (after a moment) or keyboard focus only. What it
+   does is on the row itself. */
+.palette-tip {
+  visibility: hidden;
+  opacity: 0;
+  position: absolute;
+  left: calc(100% + 10px);
+  top: -2px;
+  width: 250px;
+  padding: 9px 11px;
+  background: var(--ink);
+  color: #fff;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.palette-tip-action {
+  display: block;
+  margin-top: 5px;
+  color: #c5dad0;
+  font-size: 0.74rem;
+}
+.palette-item:hover .palette-tip,
+.palette-btn:focus-visible + .palette-tip {
+  visibility: visible;
+  opacity: 1;
+}
+.palette-item:hover .palette-tip {
+  transition-delay: 0.4s;
+}
+body[data-drag-step] .palette-tip,
+.palette.is-holding .palette-tip {
+  visibility: hidden;
+}
+body[data-drag-step] .canvas-status-line {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A card is a name, one line of type and setting, and one line of what it does. */
+.flow-card-top {
+  align-items: baseline;
+}
+.flow-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+.flow-chip {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--tint-green);
+  color: var(--green);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The workflow's inputs, as the node the flow starts from. */
+.flow-input {
+  flex: 0 1 auto;
+  max-width: 380px;
+  background: #fff;
+  border: 1.5px dashed #8aa598;
+  border-radius: 999px;
+}
+.flow-input.selected {
+  border-style: solid;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(0, 77, 42, 0.16);
+}
+.flow-input-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  text-align: left;
+  font-weight: 400;
+}
+.flow-input-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.flow-input-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.flow-input-line {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.flow-input-note {
+  font-weight: 400;
+  color: var(--muted);
+}
+.flow-input:has(.flow-input-line + .flow-input-line),
+.flow-input:has(.flow-input-line + .flow-input-line) .flow-input-main {
+  border-radius: 14px;
+}
+
+/* Slots take a step type dragged from the palette, and expand into wide drop bars in the air.
+   On desktop (where the left palette rail is always visible), inline "+" circles and the
+   populated "+ Add step" button stay out of the way at rest so the diagram reads cleanly. */
+.flow-end {
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.flow-end:not(.is-empty) {
+  display: none;
+}
+.flow-empty-hint {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.flow-edge-zone {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 64px;
+  height: 30px;
+  z-index: 4;
+}
+.flow-edge-zone .flow-label-next,
+.flow-edge-zone .flow-insert {
+  left: 50%;
+  top: 50%;
+}
+.flow-insert {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.flow-edge-zone:hover .flow-insert,
+.flow-edge-zone:focus-within .flow-insert {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+.flow-edge-zone:hover .flow-label-next,
+.flow-edge-zone:focus-within .flow-label-next {
+  transform: translate(20px, -50%);
+}
+/* While a step type is in the air (dragged), or picked up from the palette and waiting for
+   a place, the flow shows every slot it can go to. The two share one presentation. */
+body[data-drag-step] .flow-edge-zone,
+.flow.is-placing .flow-edge-zone {
+  z-index: 6;
+}
+.flow-drop-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed #8aa598;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.95);
+  color: var(--green);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 6;
+  padding: 0 12px;
+  transition:
+    opacity 0.12s,
+    background 0.12s,
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+body[data-drag-step] .flow-drop-pill,
+.flow.is-placing .flow-drop-pill {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+body[data-drag-step] .flow-label-next,
+.flow.is-placing .flow-label-next {
+  opacity: 0;
+}
+body[data-drag-step] .flow-insert,
+.flow.is-placing .flow-insert {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  width: var(--drop-w, 220px);
+  height: 30px;
+  border-radius: 999px;
+  border-style: dashed;
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.95);
+  z-index: 6;
+}
+body[data-drag-step] .flow-insert::after {
+  content: 'Drop here';
+}
+.flow.is-placing .flow-insert::after {
+  content: 'Place here';
+}
+/* A slot the pointer or the keyboard is on, while a step type is held. */
+.flow.is-placing .flow-insert:hover,
+.flow.is-placing .flow-insert:focus-visible,
+.flow.is-placing .flow-drop-pill:hover,
+.flow.is-placing .flow-drop-pill:focus-visible {
+  border-style: solid;
+  border-color: var(--green);
+  background: var(--tint-green);
+  box-shadow: 0 0 0 4px rgba(0, 77, 42, 0.16);
+}
+
+/* One line about the flow, floating over the foot of the canvas: how to place a step that is
+   picked up, or what a step that was just added changed. It overlays, so nothing moves when
+   it comes and goes. */
+.canvas-status {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 16px;
+  z-index: 25;
+  display: flex;
+  justify-content: center;
+  padding: 0 14px;
+  pointer-events: none;
+}
+.canvas-status-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 7px 8px 7px 14px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 0.84rem;
+  line-height: 1.35;
+  box-shadow: 0 8px 24px rgba(21, 46, 43, 0.28);
+  pointer-events: auto;
+}
+.canvas-status-aside {
+  color: #c5dad0;
+}
+.canvas-status-line button {
+  flex-shrink: 0;
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #fff;
+}
+.canvas-status-line button.subtle {
+  border-color: transparent;
+}
+.canvas-status-line button:hover,
+.canvas-status-line button:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: #fff;
+}
+
+/* What the workflow does, above the input node: the first thing read on a workflow the
+   visitor has not met. A click opens Workflow details, where it is edited. */
+.flow-about {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+  max-width: 540px;
+  margin: 0 auto 16px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: center;
+}
+.flow-about:hover:not(:disabled),
+.flow-about:focus-visible {
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--ink);
+}
+/* The same line under the Run dialog's title. */
+.run-about {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+
+/* Scrolling a step or the result into view leaves room for the line that floats over the
+   foot of the canvas. */
+.flow-card,
+.flow-output-row {
+  scroll-margin: 16px 0 68px;
+}
+
+/* A step that was just added, and every connector it changed, are marked for a moment. The
+   mark is a colour and nothing else, so nothing moves; it fades unless the reader asks for
+   reduced motion. */
+.flow-card,
+.flow-output,
+.flow-label {
+  transition:
+    background-color 0.6s,
+    border-color 0.6s,
+    color 0.6s;
+}
+.flow-card.flash {
+  background-color: #dcebe2;
+  border-top-color: var(--green);
+  border-right-color: var(--green);
+  border-bottom-color: var(--green);
+}
+.flow-output.flash {
+  background-color: #dcebe2;
+  border-color: var(--green);
+}
+.flow-label.flash {
+  background-color: var(--green);
+  color: #fff;
+}
+.flow-wire.flash {
+  stroke: var(--green-hover);
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-card,
+  .flow-output,
+  .flow-label {
+    transition: none;
+  }
+}
+body[data-drag-step] .flow-add {
+  padding: 12px 38px;
+  border-color: var(--green);
+  background: rgba(255, 255, 255, 0.95);
+}
+.flow-drop-pill.drop-over,
+.flow-insert.drop-over,
+.flow-end.drop-over .flow-add,
+.flow-scroll.canvas-drop-over .flow-add,
+.flow-scroll.canvas-drop-over .flow-drop-end {
+  border-style: solid;
+  border-color: var(--green);
+  background: var(--tint-green);
+  box-shadow: 0 0 0 4px rgba(0, 77, 42, 0.16);
+}
+.flow-card.drop-after {
+  border-color: var(--green);
+  box-shadow:
+    0 4px 0 0 var(--green),
+    0 0 0 3px rgba(0, 77, 42, 0.14);
+}
+.flow-card.drop-after::after {
+  content: 'Insert below';
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  transform: translateX(-50%);
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: var(--green);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 8;
+}
+
+/* The "+" menu: the same six step types as the palette. */
+.step-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.step-menu-main {
+  align-items: center;
+}
+
+@media (max-width: 1100px) {
+  .studio-main.has-panel {
+    grid-template-columns: 248px minmax(0, 1fr);
+  }
+}
+@media (max-width: 960px) {
+  /* Below 960px, reserving 358px of right padding beside the 232px rail would squeeze cards
+     below 200px. Let the shadowed drawer overlay the canvas at full card width instead. */
+  .has-panel .flow-scroll {
+    padding-right: 18px;
+  }
+}
+@media (max-width: 760px) {
+  /* No rail on a phone; the "+" in the flow and "+ Add step" open the step types as a sheet. */
+  .studio-main,
+  .studio-main.has-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .palette,
+  .with-rail,
+  .flow-drop-pill {
+    display: none;
+  }
+  .flow-insert {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .flow-edit .flow-label-next {
+    transform: translate(20px, -50%);
+  }
+  .flow-end:not(.is-empty) {
+    display: flex;
+  }
+  .step-menu-anchor {
+    position: fixed;
+    inset: auto 0 0 0 !important;
+    width: auto !important;
+    z-index: 50;
+  }
+  .step-menu-anchor .step-menu {
+    max-height: 70dvh;
+    padding: 10px 10px 18px;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -10px 30px rgba(21, 46, 43, 0.22);
+  }
+  .step-menu-anchor .step-menu-main {
+    padding: 10px 8px;
+  }
+}
+
+/* Problems on the other platforms an author checks: beside the chip's own state, on the
+   step they concern, and in the Share dialog. */
+.checks-chip-also {
+  padding-left: 8px;
+  border-left: 1px solid currentColor;
+}
+.checks-chip-also.sev-hard {
+  color: var(--rust);
+}
+.checks-chip-also.sev-warning {
+  color: var(--orange);
+}
+/* Where the top bar is tight the second phrase gives way first, so the title stays readable.
+   The panel, the cards and the chip's tooltip still say it in full. */
+@media (max-width: 1100px) {
+  .checks-chip-also {
+    max-width: 84px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.share-checks {
+  margin-bottom: 14px;
+}
+.share-checks ul {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+}
+
+/* The workflow's result, as the node the flow ends in: the input node's counterpart. */
+.flow-output-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 56px;
+}
+@media (max-width: 760px) {
+  .flow-output-row {
+    margin-top: 22px;
+  }
+}
+.flow-output {
+  max-width: 380px;
+  background: #fff;
+  border: 1.5px dashed #8aa598;
+  border-radius: 999px;
+}
+.flow-output.selected {
+  border-style: solid;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(0, 77, 42, 0.16);
+}
+.flow-output-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  text-align: left;
+  font-weight: 400;
+}
+.flow-output-name {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.flow-example-btn {
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: rgba(255, 255, 255, 0.9);
+  border-color: var(--line);
+  color: var(--green);
+}
+.flow-example-btn:hover:not(:disabled) {
+  background: var(--tint-green);
+  border-color: var(--green);
+}
+/* The connector to the output node runs behind the end slot, as the others run behind "+". */
+.flow-add {
+  position: relative;
+  background: var(--tint);
+}
+
+/* Packaged example runs: modal walkthrough and inspector controls. */
+.run-example-link {
+  margin: 4px 0 0;
+  font-size: 0.84rem;
+}
+.inspector-subhead {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.example-section-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.fold-tag {
+  font-weight: 400;
+  font-size: 0.82rem;
+}
+.example-note {
+  margin: 4px 0 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+.example-meta {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+.example-stale {
+  margin-top: 12px;
+}
+.example-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-top: 16px;
+}
+.example-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.example-section-title {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.example-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.example-card-output {
+  background: var(--tint-green);
+  border-color: #9ec0b1;
+}
+.example-card-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+.example-text {
+  margin: 0;
+  font-family: inherit;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.example-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.example-step {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  overflow: hidden;
+}
+.example-step summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  padding: 9px 13px;
+  font-size: 0.86rem;
+  list-style: none;
+  background: var(--surface);
+}
+.example-step summary::-webkit-details-marker {
+  display: none;
+}
+.example-step summary::before {
+  content: '▸';
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.example-step[open] summary::before {
+  content: '▾';
+}
+.example-step[open] summary {
+  border-bottom: 1px solid var(--line);
+}
+.example-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.example-step-body {
+  padding: 11px 14px;
+}
+.example-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}

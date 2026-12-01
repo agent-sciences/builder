@@ -1,0 +1,10 @@
+node_modules/
+.vite/
+lib/
+dist/
+test-results/
+playwright-report/
+schema/
+examples/*.json
+public/library/
+package-lock.json
