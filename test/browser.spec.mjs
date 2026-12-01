@@ -625,6 +625,13 @@ test('a copy of a starter in the starter repository opens as the built-in starte
 
   // Edits made this way are the starter's edits, whichever link is used next
   await renameWorkflow(page, 'My prover');
+  expect(new URL(page.url()).searchParams.get('draft')).toBeTruthy();
+  await page.reload();
+  await expect(heading(page, 'My prover')).toBeVisible();
+  await expect(run).toHaveCount(0);
+  await openRun(page);
+  await expect(run.getByRole('textbox').first()).toHaveValue('An article problem');
+  await page.keyboard.press('Escape');
   await page.goto(`${baseUrl}/?system=prover`);
   await expect(heading(page, 'My prover')).toBeVisible();
 
@@ -639,6 +646,10 @@ test('a copy of a starter in the starter repository opens as the built-in starte
   await renameWorkflow(page, 'Independent article copy');
   await page.reload();
   await expect(heading(page, 'Independent article copy')).toBeVisible();
+  await expect(run).toHaveCount(0);
+  await openRun(page);
+  await expect(run.getByRole('textbox').first()).toHaveValue('An article problem');
+  await page.keyboard.press('Escape');
   await page.goto(`${baseUrl}/?system=prover`);
   await expect(heading(page, 'My prover')).toBeVisible();
 
@@ -648,6 +659,45 @@ test('a copy of a starter in the starter repository opens as the built-in starte
   expect(new URL(page.url()).searchParams.get('repo')).toBe('alice/systems');
   await openRun(page);
   await expect(run).toContainText('Loaded from alice/systems / prover');
+});
+
+test('first edit from a two-input article link survives refresh and preserves the published example', async ({
+  page,
+}) => {
+  const workflow = findStarter('prover');
+  workflow.inputs.push({ id: 'evidence', name: 'Evidence' });
+  await page.route('https://raw.githubusercontent.com/alice/systems/**', (route) =>
+    route.request().url().endsWith('/prover/system.json')
+      ? route.fulfill({ json: workflow })
+      : route.fulfill({ status: 404, body: 'Not found' }),
+  );
+  const article = `${baseUrl}/?repo=alice/systems&ref=main&path=prover&run=0&input.${workflow.inputs[0].id}=A+problem&input.evidence=Line+1%0ALine+2`;
+  await page.goto(article);
+  await expect(heading(page, 'The prover')).toBeVisible();
+  await expect(page).toHaveURL(article);
+
+  await renameWorkflow(page, 'My article edit');
+  const draft = page.url();
+  expect(new URL(draft).searchParams.get('draft')).toBeTruthy();
+  await page.reload();
+  await expect(heading(page, 'My article edit')).toBeVisible();
+  await expect(page.locator('.run-dialog')).toHaveCount(0);
+  const run = await openRun(page);
+  await expect(run.getByRole('textbox').first()).toHaveValue('A problem');
+  await expect(run.getByRole('textbox', { name: 'Evidence' })).toHaveValue('Line 1\nLine 2');
+
+  await page.goto(article);
+  await expect(heading(page, 'The prover')).toBeVisible();
+  await expect(page.locator('.run-dialog')).toHaveCount(0);
+  await page.goto(draft);
+  await expect(heading(page, 'My article edit')).toBeVisible();
+  await page.locator('.edited-reset-btn').click();
+  await expect(heading(page, 'The prover')).toBeVisible();
+  expect(new URL(page.url()).searchParams.has('draft')).toBe(false);
+  await page.reload();
+  await expect(heading(page, 'The prover')).toBeVisible();
+  await openRun(page);
+  await expect(run.getByRole('textbox', { name: 'Evidence' })).toHaveValue('Line 1\nLine 2');
 });
 
 test('phone and tablet: one top row, the flow fits, and Run is in reach with its copy button in view', async ({

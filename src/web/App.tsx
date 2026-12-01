@@ -150,6 +150,32 @@ function hasRunInputs(params: URLSearchParams): boolean {
   return params.has('task') || Array.from(params.keys()).some((key) => key.startsWith('input.'));
 }
 
+function linkedInputs(system: AgentSystem, params?: URLSearchParams): InputValues {
+  const values: InputValues = {};
+  for (const [index, input] of system.inputs.entries()) {
+    const value = params?.get(`input.${input.id}`) ?? (index === 0 ? params?.get('task') : null);
+    if (value != null) values[input.id] = value;
+  }
+  return values;
+}
+
+/** An ordinary article link opens the published example. An edited link resumes its draft. */
+function markArticleDraft(meta: ActiveWorkflowMeta): void {
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has('repo') || params.has('draft')) return;
+  if (meta.origin.kind !== 'file' && !hasRunInputs(params)) return;
+
+  if (hasRunInputs(params) && meta.baseSystem) {
+    // Bind the positional task to its published input before the user can reorder inputs.
+    const values = linkedInputs(meta.baseSystem, params);
+    params.delete('task');
+    params.set('run', '0');
+    for (const [id, value] of Object.entries(values)) params.set(`input.${id}`, value);
+  }
+  params.set('draft', meta.key);
+  replaceUrl(params.toString());
+}
+
 /** Links with inputs open Run by default. Article links use run=0 to show the workflow first. */
 function opensRunDialog(): boolean {
   if (typeof window === 'undefined') return false;
@@ -276,9 +302,7 @@ export function App() {
       });
       setDrafts(updated);
       setLastActiveDraftKey(meta.key);
-      if (meta.origin.kind === 'file' && new URLSearchParams(window.location.search).has('repo')) {
-        replaceUrl('?' + new URLSearchParams({ draft: meta.key }).toString());
-      }
+      if (meta.origin.kind === 'file') markArticleDraft(meta);
       return;
     }
 
@@ -294,6 +318,7 @@ export function App() {
         updatedAt: Date.now(),
       });
       setDrafts(updated);
+      if (meta.origin.kind === 'starter' || meta.origin.kind === 'repo') markArticleDraft(meta);
       if (meta.origin.kind === 'share') {
         if (window.location.hash.startsWith('#s=')) {
           replaceUrl('');
@@ -305,6 +330,9 @@ export function App() {
     } else {
       const updated = deleteDraft(meta.key);
       setDrafts(updated);
+      if (new URLSearchParams(window.location.search).get('draft') === meta.key) {
+        dropUrlParams('draft');
+      }
       if (meta.origin.kind === 'starter') {
         setLastActiveDraftKey(meta.key);
       }
@@ -426,14 +454,7 @@ export function App() {
       setSelectedId('');
       setSource(opts.source);
       setFlowKey((k) => k + 1);
-      const values: InputValues = {};
-      for (const [i, input] of effective.inputs.entries()) {
-        const value =
-          opts.runParams?.get(`input.${input.id}`) ??
-          (i === 0 ? opts.runParams?.get('task') : null);
-        if (value != null) values[input.id] = value;
-      }
-      setInputValues(values);
+      setInputValues(linkedInputs(effective, opts.runParams));
       if (opts.rememberAsLastActive && origin.kind !== 'file') {
         setLastActiveDraftKey(key);
       }
@@ -442,11 +463,16 @@ export function App() {
   );
 
   const openStoredDraft = useCallback(
-    (record: DraftRecord, opts: { updateUrl?: boolean } = {}) => {
+    (
+      record: DraftRecord,
+      opts: { updateUrl?: boolean; runParams?: URLSearchParams; repoBase?: GitHubLoadResult } = {},
+    ) => {
       resetHistory();
       const effective = stripLayout(structuredClone(record.system));
       const baseSystem =
-        record.origin.kind === 'starter' ? findStarter(record.origin.starterId) : undefined;
+        record.origin.kind === 'starter'
+          ? findStarter(record.origin.starterId)
+          : opts.repoBase?.system;
       const nextMeta: ActiveWorkflowMeta = {
         key: record.key,
         origin: record.origin,
@@ -458,7 +484,7 @@ export function App() {
       setActiveMeta(nextMeta);
       setSystem(effective);
       setSelectedId('');
-      setInputValues({});
+      setInputValues(linkedInputs(effective, opts.runParams));
       const parked = loadDrafts()[staleDraftKey(record.key)];
       setStaleDraft(
         parked ? { key: parked.key, draft: parked, sourceName: record.system.name } : undefined,
@@ -472,6 +498,7 @@ export function App() {
           ref: record.origin.ref,
           subdir: record.origin.subdir,
           revision: record.baseRevision,
+          catalog: opts.repoBase?.catalog,
         });
         if (opts.updateUrl !== false) {
           const params = new URLSearchParams({
@@ -610,6 +637,38 @@ export function App() {
         return;
       }
 
+      const draftParam = params.get('draft');
+      if (draftParam) {
+        const currentDrafts = loadDrafts();
+        const found =
+          currentDrafts[draftParam] ??
+          Object.values(currentDrafts).find((d) => d.key.endsWith(`:${draftParam}`));
+        if (!found) {
+          if (!cancelled)
+            fail(
+              `Draft “${draftParam}”`,
+              'Drafts are saved only in the browser where they were made. Ask for a link made with Share instead.',
+            );
+          return;
+        }
+        let repoBase: GitHubLoadResult | undefined;
+        if (params.has('repo') && found.origin.kind === 'repo') {
+          // The saved workflow is authoritative. GitHub supplies its Reset target when available.
+          const { repo, ref, subdir } = found.origin;
+          setLoadingUrl(true);
+          try {
+            const loaded = await loadFromGitHub({ repo, ref, path: subdir });
+            if (systemRevision(loaded.system) === found.baseRevision) repoBase = loaded;
+          } catch {
+            // A saved draft also opens when its source is unavailable.
+          } finally {
+            if (!cancelled) setLoadingUrl(false);
+          }
+        }
+        if (!cancelled) openStoredDraft(found, { updateUrl: false, runParams: params, repoBase });
+        return;
+      }
+
       const repoParam = params.get('repo');
       if (repoParam) {
         setLoadingUrl(true);
@@ -643,25 +702,6 @@ export function App() {
           return;
         }
         if (!cancelled) fail(`“${starterKey}”`, 'No starter workflow has that name.');
-        return;
-      }
-
-      const draftParam = params.get('draft');
-      if (draftParam) {
-        const currentDrafts = loadDrafts();
-        const found =
-          currentDrafts[draftParam] ??
-          Object.values(currentDrafts).find((d) => d.key.endsWith(`:${draftParam}`));
-        if (found && !cancelled) {
-          openStoredDraft(found, { updateUrl: false });
-          return;
-        }
-        if (!cancelled) {
-          fail(
-            `Draft “${draftParam}”`,
-            'Drafts are saved only in the browser where they were made. Ask for a link made with Share instead.',
-          );
-        }
         return;
       }
 
