@@ -103,7 +103,9 @@ function stepModeLine(
     return 'Run in the **main session** and **pause for the user** — present the upstream options or artifact concisely, ask the user for their decision, and **STOP completely** (do not run later steps until the user replies). Once they reply, pass **only** the user’s chosen option or direction forward to downstream subagents (re-running upstream generation only if the user explicitly asks you to redo it).';
   }
   if (isMainSessionStep(step)) {
-    return 'Run directly in the **main session** (do not delegate image/media generation to a nested subagent) so the result renders cleanly for the user.';
+    return step.capabilities?.includes('image-generation')
+      ? 'Run directly in the **main session** (do not delegate image/media generation to a nested subagent) so the result renders cleanly for the user.'
+      : 'Run directly in the **main session** using the listed inputs. Pass only the named output to downstream steps.';
   }
   switch (step.kind) {
     case 'single': {
