@@ -6,7 +6,12 @@ import {
   type WorkflowStep,
 } from './schema.ts';
 import { retryEdgeLabel } from './flow.ts';
-import { resolveComponent, stepIconKind, type ComponentIconKind } from './components.ts';
+import {
+  COMPONENT_ROLE_COLORS,
+  resolveComponent,
+  stepIconKind,
+  type ComponentIconKind,
+} from './components.ts';
 
 const CARD_W = 216;
 const CARD_H = 82;
@@ -255,19 +260,20 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
 
   const nodesSvg = steps.map((step, idx) => {
     const p = pos.get(step.id)!;
-    const isCheck = step.kind === 'check';
+    const comp = resolveComponent(step);
+    const colors = COMPONENT_ROLE_COLORS[comp.role];
     const isOut = outStep?.id === step.id;
-    const accent = isCheck ? '#A65D00' : '#004D2A';
-    const tagBg = isCheck ? '#FBF0E4' : '#EDF2EF';
-    const tagFg = accent;
+    const accent = colors.ink;
+    const tagBg = colors.bg;
+    const tagFg = colors.text;
     const tagText = `${idx + 1}. ${stepTag(step)}`;
     const tagW = Math.min(isOut ? 148 : 186, Math.max(104, Math.round(tagText.length * 6.4 + 32)));
-    const icon = miniIconSvg(stepIconKind(step), tagFg);
+    const icon = miniIconSvg(stepIconKind(step), accent);
     return [
       `<g class="card" transform="translate(${p.x} ${p.y})">`,
       `  <rect class="card-bg" width="${CARD_W}" height="${CARD_H}" rx="10" ry="10"/>`,
       `  <rect x="0" y="0" width="5" height="${CARD_H}" rx="2.5" fill="${accent}"/>`,
-      `  <rect x="14" y="10" width="${tagW}" height="18" rx="9" fill="${tagBg}"/>`,
+      `  <rect x="14" y="10" width="${tagW}" height="18" rx="9" fill="${tagBg}" stroke="${colors.border}" stroke-width="0.9"/>`,
       `  <g transform="translate(20 13) scale(0.6)">${icon}</g>`,
       `  <text class="tag" x="35" y="22.5" fill="${tagFg}">${esc(tagText)}</text>`,
       isOut
@@ -288,7 +294,7 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
     `  <title>${esc(system.name)}</title>`,
     `  <defs>`,
     `    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">`,
-    `      <path d="M 0 1 L 10 5 L 0 9 z" fill="#004D2A"/>`,
+    `      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6E847C"/>`,
     `    </marker>`,
     `    <marker id="arrow-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">`,
     `      <path d="M 0 1 L 10 5 L 0 9 z" fill="#A65D00"/>`,
@@ -303,7 +309,7 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
     `    .out-pill { font: 600 9.5px Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #004D2A; }`,
     `    .name { font: 600 14.5px Newsreader, Georgia, "Times New Roman", serif; fill: #152E2B; }`,
     `    .meta { font: 400 11px Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #52645F; }`,
-    `    .edge path { fill: none; stroke: #004D2A; stroke-width: 1.8; }`,
+    `    .edge path { fill: none; stroke: #6E847C; stroke-width: 1.7; }`,
     `    .edge.retry path { stroke: #A65D00; stroke-dasharray: 5 4; }`,
     `    .edge-label { font: 500 10.5px Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #254B40; paint-order: stroke; stroke: #F8F1EB; stroke-width: 5px; stroke-linejoin: round; }`,
     `    .retry-label { font: 600 10.5px Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #A65D00; paint-order: stroke; stroke: #F8F1EB; stroke-width: 5px; stroke-linejoin: round; }`,

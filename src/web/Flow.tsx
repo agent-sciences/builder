@@ -33,9 +33,17 @@ import {
   suggestedRailItemsFor,
   type RailItemId,
 } from '../core/components.ts';
-import type { PlatformFinding } from '../core/platforms.ts';
+import { estimateCalls, type PlatformFinding } from '../core/platforms.ts';
 import { alsoStepNote } from './ChecksChip.tsx';
-import { TopologyIcon } from './icons.tsx';
+import {
+  AgentIcon,
+  CopyIcon,
+  ExampleIcon,
+  PencilIcon,
+  PersonIcon,
+  TopologyIcon,
+  TrashIcon,
+} from './icons.tsx';
 
 type Box = { x: number; y: number; w: number; h: number };
 type Geometry = { width: number; height: number; cards: Record<string, Box> };
@@ -46,6 +54,7 @@ type InsertTarget = { fromId: string; toId: string } | { afterId: string } | 'st
 type OpenMenu = { target: InsertTarget; x: number; y: number };
 
 const WIDE_MIN_WIDTH = 560;
+const SLATE_WIRE = '#6e847c';
 const GREEN = '#004d2a';
 const ORANGE = '#a65d00';
 
@@ -56,50 +65,108 @@ export const STEP_DRAG_TYPE = 'application/x-agent-systems-step';
 const INPUT_NODE = '$inputs';
 const OUTPUT_NODE = '$output';
 
-/** The one setting that defines a step, for the line under its name. Empty when it has none. */
-export function stepSetting(step: WorkflowStep): string {
+export interface StepPatternMeta {
+  actorKind: 'agent' | 'human';
+  actorCount: string;
+  actorTitle: string;
+  config: string;
+}
+
+/** Structured organizational mechanism metadata for the left Pattern pane of a step card. */
+export function stepPatternSummary(step: WorkflowStep): StepPatternMeta {
   switch (step.kind) {
     case 'single':
-      if (isMainSessionStep(step)) return 'main session';
-      if (step.outputMode === 'split') {
-        return step.splitCap === false
-          ? `${step.itemCount ?? 5} parts`
-          : `up to ${step.itemCount ?? 5} parts`;
+      if (isMainSessionStep(step)) {
+        return {
+          actorKind: 'agent',
+          actorCount: '1',
+          actorTitle: '1 agent in main session',
+          config: 'main session',
+        };
       }
-      if (step.outputMode === 'unusual') return `${step.itemCount ?? 5} options`;
-      if (step.outputMode === 'combine') return 'keeps disagreements';
-      return '';
-    case 'parallel': {
-      if (step.roles?.length) return `${step.members} angles · isolated`;
-      return `${step.members} isolated · no peer drafts`;
-    }
+      if (step.outputMode === 'split') {
+        return {
+          actorKind: 'agent',
+          actorCount: '1',
+          actorTitle: '1 fresh agent',
+          config:
+            step.splitCap === false
+              ? `${step.itemCount ?? 5} parts`
+              : `up to ${step.itemCount ?? 5} parts`,
+        };
+      }
+      if (step.outputMode === 'unusual') {
+        return {
+          actorKind: 'agent',
+          actorCount: '1',
+          actorTitle: '1 fresh agent',
+          config: `${step.itemCount ?? 5} options`,
+        };
+      }
+      if (step.outputMode === 'combine') {
+        return {
+          actorKind: 'agent',
+          actorCount: '1',
+          actorTitle: '1 fresh agent',
+          config: 'keeps disagreements',
+        };
+      }
+      return {
+        actorKind: 'agent',
+        actorCount: '1',
+        actorTitle: '1 fresh agent',
+        config: 'fresh context',
+      };
+    case 'parallel':
+      return {
+        actorKind: 'agent',
+        actorCount: String(step.members),
+        actorTitle: `${step.members} isolated agents`,
+        config: step.roles?.length ? `${step.roles.length} angles · isolated` : 'isolated',
+      };
     case 'map':
-      return '1 per item · isolated';
+      return {
+        actorKind: 'agent',
+        actorCount: '1/item',
+        actorTitle: `1 isolated agent per item (up to ${step.maxItems ?? 8})`,
+        config: `≤ ${step.maxItems ?? 8} · isolated`,
+      };
     case 'team':
-      return step.roles?.length
-        ? `${step.members} roles · blind R1 → R${step.rounds}`
-        : `${step.members} agents · blind R1 → R${step.rounds}`;
+      return {
+        actorKind: 'agent',
+        actorCount: String(step.members),
+        actorTitle: `${step.members} teammates across ${step.rounds} rounds`,
+        config: step.roles?.length
+          ? `${step.roles.length} roles · blind R1 → R${step.rounds}`
+          : `blind R1 → R${step.rounds}`,
+      };
     case 'choose': {
       const keep = step.keepCount ?? 1;
-      return keep > 1 ? `passes top ${keep} only` : 'passes winner only';
+      return {
+        actorKind: 'agent',
+        actorCount: '1',
+        actorTitle: '1 fresh selector agent',
+        config: keep > 1 ? `top ${keep} only` : 'winner only',
+      };
     }
     case 'human':
-      return 'pauses for your reply';
+      return {
+        actorKind: 'human',
+        actorCount: 'You',
+        actorTitle: 'Human checkpoint (0 agents)',
+        config: 'pauses chat',
+      };
     case 'check': {
       const n = step.evaluators ?? 1;
-      const judges = `${n} ${n === 1 ? 'judge' : 'judges'}`;
-      const base =
-        step.strategy === 'counterfactual'
-          ? n > 1
-            ? judges
-            : ''
-          : n > 1
-            ? `${n} uninvolved reviewers`
-            : 'uninvolved reviewer';
-      if (!step.retry) return base;
-      const retries = step.retry.maxRetries;
-      const retryPhrase = `max ${retries} ${retries === 1 ? 'retry' : 'retries'}`;
-      return base ? `${base}, ${retryPhrase}` : retryPhrase;
+      const retries = step.retry?.maxRetries;
+      const retryPhrase = retries ? `max ${retries} ${retries === 1 ? 'retry' : 'retries'}` : '';
+      const base = step.strategy === 'counterfactual' ? 'flipped probes' : 'uninvolved';
+      return {
+        actorKind: 'agent',
+        actorCount: n > 1 ? `${n} judges` : '1 judge',
+        actorTitle: `${n} uninvolved ${n === 1 ? 'reviewer' : 'reviewers'}`,
+        config: retryPhrase || base,
+      };
     }
   }
 }
@@ -210,7 +277,8 @@ export function StepTypeMenu({
               <button
                 key={`suggested:${item.id}`}
                 type="button"
-                className={'step-menu-pill' + (item.kind === 'check' ? ' check' : '')}
+                className="step-menu-pill"
+                data-role={item.role}
                 data-suggested={item.id}
                 onClick={() => onPick(item.id)}
               >
@@ -223,7 +291,7 @@ export function StepTypeMenu({
         </>
       )}
       {COMPONENT_ROLES.map((role, idx) => (
-        <div key={role} className="step-menu-group">
+        <div key={role} className="step-menu-group" data-role={role}>
           {idx > 0 && <div className="step-menu-divider" />}
           <div className="step-menu-title">{COMPONENT_ROLE_LABELS[role]}</div>
           {railItemsByRole(role).map((item) => (
@@ -232,12 +300,10 @@ export function StepTypeMenu({
               type="button"
               className="step-menu-main"
               data-pattern={item.id}
+              data-role={item.role}
               onClick={() => onPick(item.id)}
             >
-              <span
-                className={'step-menu-sym' + (item.kind === 'check' ? ' check' : '')}
-                aria-hidden
-              >
+              <span className="step-menu-sym" data-role={item.role} aria-hidden>
                 <TopologyIcon kind={item.icon} size={17} />
               </span>
               <span>
@@ -345,7 +411,7 @@ export function Flow({
       ?.focus({ preventScroll: true });
   }, [selectedId]);
 
-  const rowGap = 56;
+  const rowGap = 46;
   const wide = geometry.width === 0 ? true : geometry.width >= WIDE_MIN_WIDTH;
   const gutterOffset = wide ? 56 : 14;
   const laneStep = wide ? 26 : 10;
@@ -613,25 +679,89 @@ export function Flow({
       }
     : undefined;
 
+  const calls = useMemo(() => estimateCalls(system), [system]);
+  const hasDescription = Boolean(system.description.trim());
+  const hasExample = Boolean(onShowExample && hasExampleRun(system));
+  const showBrief = hasDescription || system.steps.length > 0 || hasExample;
+  const runsLabel =
+    calls.baseCalls === 0 && calls.maxCallsWithRetries === 0
+      ? '0 agent runs'
+      : calls.maxCallsWithRetries > calls.baseCalls
+        ? `${calls.baseCalls}–${calls.maxCallsWithRetries} agent runs`
+        : `${calls.baseCalls} ${calls.baseCalls === 1 ? 'agent run' : 'agent runs'}`;
+
   return (
     <div
       ref={containerRef}
       className={'flow flow-edit' + (wide ? ' flow-wide' : '') + (heldItem ? ' is-placing' : '')}
       style={{ paddingLeft: padLeft, paddingRight: padRight }}
     >
-      {system.description.trim() && (
-        <button
-          type="button"
-          className="flow-about"
-          title="Edit the description in Workflow details"
-          onClick={() => onShowDetails?.()}
+      {showBrief && (
+        <section
+          className={'flow-brief' + (!hasDescription && !hasExample ? ' is-compact' : '')}
+          aria-label="Workflow overview"
         >
-          {system.description}
-        </button>
+          {hasDescription && (
+            <button
+              type="button"
+              className="flow-about"
+              title="Edit the description in Workflow details"
+              onClick={() => onShowDetails?.()}
+            >
+              <span className="flow-about-text">{system.description}</span>
+              <span className="flow-about-edit" aria-hidden="true">
+                <PencilIcon size={13} />
+              </span>
+            </button>
+          )}
+          <div className="flow-brief-bar">
+            <div className="flow-brief-meta">
+              {system.steps.length > 0 && (
+                <>
+                  <span className="flow-brief-stat">
+                    {system.steps.length} {system.steps.length === 1 ? 'step' : 'steps'}
+                  </span>
+                  <span className="flow-brief-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="flow-brief-stat">
+                    <AgentIcon size={13} />
+                    <span>{runsLabel}</span>
+                  </span>
+                </>
+              )}
+              {!hasDescription && onShowDetails && (
+                <>
+                  {system.steps.length > 0 && (
+                    <span className="flow-brief-sep" aria-hidden="true">
+                      ·
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="flow-brief-add-desc"
+                    onClick={() => onShowDetails()}
+                  >
+                    + Add description
+                  </button>
+                </>
+              )}
+            </div>
+            {hasExample && (
+              <div className="flow-brief-actions">
+                <button type="button" className="small flow-example-btn" onClick={onShowExample}>
+                  <ExampleIcon size={13} />
+                  <span>See example output</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
       )}
       <svg className="flow-wires" width={geometry.width} height={geometry.height} aria-hidden>
         <defs>
           {[
+            ['slate', SLATE_WIRE],
             ['green', GREEN],
             ['orange', ORANGE],
           ].map(([name, color]) => (
@@ -639,13 +769,13 @@ export function Flow({
               key={name}
               id={`${markerId}-${name}`}
               markerUnits="userSpaceOnUse"
-              markerWidth="9"
-              markerHeight="9"
-              refX="8"
-              refY="4.5"
+              markerWidth="8"
+              markerHeight="8"
+              refX="7.2"
+              refY="4"
               orient="auto"
             >
-              <path d="M 0 0 L 9 4.5 L 0 9 z" fill={color} />
+              <path d="M 0 0.5 L 8 4 L 0 7.5 z" fill={color} />
             </marker>
           ))}
         </defs>
@@ -654,26 +784,28 @@ export function Flow({
             key={`input:${wire.id}`}
             d={wire.d}
             className="flow-wire flow-wire-input"
-            markerEnd={`url(#${markerId}-green)`}
+            markerEnd={`url(#${markerId}-slate)`}
           />
         ))}
         {outputWire && (
           <path
             d={outputWire}
             className={'flow-wire flow-wire-output' + (flash?.output ? ' flash' : '')}
-            markerEnd={`url(#${markerId}-green)`}
+            markerEnd={`url(#${markerId}-${flash?.output ? 'green' : 'slate'})`}
           />
         )}
-        {drawn.map(({ edge, d }) => (
-          <path
-            key={edge.id}
-            d={d}
-            className={
-              `flow-wire flow-wire-${edge.kind}` + (flash?.edges.includes(edge.id) ? ' flash' : '')
-            }
-            markerEnd={`url(#${markerId}-${edge.kind === 'retry' ? 'orange' : 'green'})`}
-          />
-        ))}
+        {drawn.map(({ edge, d }) => {
+          const isFlash = Boolean(flash?.edges.includes(edge.id));
+          const arrow = edge.kind === 'retry' ? 'orange' : isFlash ? 'green' : 'slate';
+          return (
+            <path
+              key={edge.id}
+              d={d}
+              className={`flow-wire flow-wire-${edge.kind}` + (isFlash ? ' flash' : '')}
+              markerEnd={`url(#${markerId}-${arrow})`}
+            />
+          );
+        })}
       </svg>
 
       <div className="flow-rows" style={{ gap: rowGap }}>
@@ -719,8 +851,9 @@ export function Flow({
               const finding = topFinding(findings);
               const alsoNote = alsoStepNote(alsoFindingsByStep[id] ?? []);
               const selected = selectedId === id;
-              const setting = stepSetting(step);
+              const patternMeta = stepPatternSummary(step);
               const iconKind = stepIconKind(step);
+              const extraChips = inputs.chips[id] ?? [];
               return (
                 <div
                   key={id}
@@ -736,6 +869,7 @@ export function Flow({
                     (dropKey === `after:${id}` ? ' drop-after' : '')
                   }
                   data-step-id={id}
+                  data-role={comp.role}
                   {...dropSlot(`after:${id}`, { afterId: id })}
                 >
                   <button
@@ -744,47 +878,81 @@ export function Flow({
                     aria-pressed={selected}
                     onClick={() => onSelect?.(id)}
                   >
-                    <span className="flow-card-top">
-                      <span className="flow-name">{step.name}</span>
-                      {outputId === id && <span className="flow-out">Final output</span>}
-                    </span>
-                    <span className="flow-meta">
-                      <span className="flow-sym" data-icon={iconKind} aria-hidden="true">
-                        <TopologyIcon kind={iconKind} size={14} />
-                      </span>{' '}
-                      {layout.numberOf[id]} · {comp.name}
-                      {setting && ` · ${setting}`}
-                      {(inputs.chips[id] ?? []).map((name) => (
-                        <span key={name} className="flow-chip">
-                          + {name}
+                    <span className="flow-card-pattern">
+                      <span className="flow-pattern-head">
+                        <span className="flow-sym" data-icon={iconKind} aria-hidden="true">
+                          <TopologyIcon kind={iconKind} size={22} />
                         </span>
-                      ))}
-                    </span>
-                    <span className="flow-task">
-                      {step.kind === 'check' ? step.criterion || step.task || '' : step.task}
-                    </span>
-                    {outputId !== id && !readIds.has(id) && (
-                      <span className="flow-unread">Nothing reads this step’s output yet</span>
-                    )}
-                    {finding && (
-                      <span className={`flow-finding sev-${finding.severity}`}>
-                        {finding.short}
-                        {findings.length > 1 ? ` (+${findings.length - 1} more)` : ''}
+                        <span className="flow-step-num" aria-label={`Step ${layout.numberOf[id]}`}>
+                          {layout.numberOf[id]}
+                        </span>
                       </span>
-                    )}
-                    {alsoNote && (
-                      <span className={`flow-finding flow-finding-also sev-${alsoNote.severity}`}>
-                        {alsoNote.text}
+                      <span className="flow-pattern-name">{comp.name}</span>
+                      <span className="flow-pattern-specs">
+                        <span className="flow-agent-badge" title={patternMeta.actorTitle}>
+                          {patternMeta.actorKind === 'human' ? (
+                            <PersonIcon size={12} />
+                          ) : (
+                            <AgentIcon size={12} />
+                          )}
+                          <span>{patternMeta.actorCount}</span>
+                        </span>
+                        {patternMeta.config && (
+                          <span className="flow-pattern-config">{patternMeta.config}</span>
+                        )}
                       </span>
-                    )}
+                    </span>
+
+                    <span className="flow-card-body">
+                      <span className="flow-card-top">
+                        <span className="flow-name">{step.name}</span>
+                        {outputId === id && <span className="flow-out">Final output</span>}
+                      </span>
+                      <span className="flow-task">
+                        {step.kind === 'check' ? step.criterion || step.task || '' : step.task}
+                      </span>
+                      {extraChips.length > 0 && (
+                        <span className="flow-chips">
+                          {extraChips.map((name) => (
+                            <span key={name} className="flow-chip">
+                              + {name}
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                      {outputId !== id && !readIds.has(id) && (
+                        <span className="flow-unread">Nothing reads this step’s output yet</span>
+                      )}
+                      {finding && (
+                        <span className={`flow-finding sev-${finding.severity}`}>
+                          {finding.short}
+                          {findings.length > 1 ? ` (+${findings.length - 1} more)` : ''}
+                        </span>
+                      )}
+                      {alsoNote && (
+                        <span className={`flow-finding flow-finding-also sev-${alsoNote.severity}`}>
+                          {alsoNote.text}
+                        </span>
+                      )}
+                    </span>
                   </button>
                   {selected && (
                     <div className="flow-card-actions">
-                      <button type="button" className="small" onClick={() => onDuplicate?.(id)}>
-                        Duplicate
+                      <button
+                        type="button"
+                        className="small flow-action-btn"
+                        onClick={() => onDuplicate?.(id)}
+                      >
+                        <CopyIcon size={12} />
+                        <span>Duplicate</span>
                       </button>
-                      <button type="button" className="small danger" onClick={() => onDelete?.(id)}>
-                        Delete
+                      <button
+                        type="button"
+                        className="small danger flow-action-btn"
+                        onClick={() => onDelete?.(id)}
+                      >
+                        <TrashIcon size={12} />
+                        <span>Delete</span>
                       </button>
                     </div>
                   )}
@@ -933,11 +1101,6 @@ export function Flow({
               <span className="flow-output-name">{output.name}</span>
             </button>
           </div>
-          {onShowExample && hasExampleRun(system) && (
-            <button type="button" className="small flow-example-btn" onClick={onShowExample}>
-              See example output
-            </button>
-          )}
         </div>
       )}
 

@@ -59,6 +59,7 @@ export function Palette({
                     draggable
                     data-pattern={item.id}
                     data-kind={item.kind}
+                    data-role={item.role}
                     aria-label={item.name}
                     aria-pressed={isHeld}
                     aria-describedby={`${helpId} ${tipId}`}
@@ -75,10 +76,7 @@ export function Palette({
                       delete document.body.dataset.dragStep;
                     }}
                   >
-                    <span
-                      className={'step-menu-sym' + (item.kind === 'check' ? ' check' : '')}
-                      aria-hidden
-                    >
+                    <span className="step-menu-sym" data-role={item.role} aria-hidden>
                       <TopologyIcon kind={item.icon} size={17} />
                     </span>
                     <span className="palette-text">

@@ -49,6 +49,36 @@
   font-size: 15px;
 }
 
+/* Studio's four organizational category palettes (Explore · Develop · Converge · Verify). */
+[data-role='explore'] {
+  --role-ink: #1e5378;
+  --role-text: #1b496b;
+  --role-bg: #eef4f8;
+  --role-border: #c5d7e4;
+  --role-ring: rgba(30, 83, 120, 0.16);
+}
+[data-role='develop'] {
+  --role-ink: #004d2a;
+  --role-text: #004d2a;
+  --role-bg: #edf3ef;
+  --role-border: #bfd4c8;
+  --role-ring: rgba(0, 77, 42, 0.16);
+}
+[data-role='converge'] {
+  --role-ink: #62427a;
+  --role-text: #583b6e;
+  --role-bg: #f4f0f8;
+  --role-border: #d7cbe0;
+  --role-ring: rgba(98, 66, 122, 0.16);
+}
+[data-role='verify'] {
+  --role-ink: #a65d00;
+  --role-text: #8a4c00;
+  --role-bg: #fbf2e6;
+  --role-border: #e6caa5;
+  --role-ring: rgba(166, 93, 0, 0.16);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -214,7 +244,9 @@ a {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--tint);
+  background-color: var(--tint);
+  background-image: radial-gradient(rgba(21, 46, 43, 0.09) 1px, transparent 1px);
+  background-size: 20px 20px;
 }
 
 .empty-state {
@@ -272,9 +304,22 @@ a {
 }
 
 .inspector-head h2 {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   font-family: var(--display);
   font-size: 1.2rem;
+}
+.inspector-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 7px;
+  border-radius: 999px;
+  background: var(--role-bg, var(--tint-green));
+  color: var(--role-text, var(--green));
+  border: 1px solid var(--role-border, var(--line));
+}
+.inspector-role-pill .topo-icon {
+  color: var(--role-ink, var(--green));
 }
 .crumbs {
   display: flex;
@@ -641,11 +686,11 @@ dialog.modal-wide {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 22px 18px 72px;
+  padding: 16px 18px 68px;
 }
 .flow {
   position: relative;
-  max-width: 780px;
+  max-width: 820px;
   /* A row with more steps than fit side by side makes the whole flow wider, and its container
      scrolls sideways. Cards and connectors then move together; a row is never wrapped, because
      connectors are drawn on the assumption that a row is one line. */
@@ -661,11 +706,12 @@ dialog.modal-wide {
 }
 .flow-wire {
   fill: none;
-  stroke: var(--green);
-  stroke-width: 1.8;
+  stroke: #6e847c;
+  stroke-width: 1.65;
 }
 .flow-wire-retry {
   stroke: var(--orange);
+  stroke-width: 1.75;
   stroke-dasharray: 5 4;
 }
 .flow-rows {
@@ -682,40 +728,113 @@ dialog.modal-wide {
   flex-wrap: nowrap;
 }
 .flow-card {
-  flex: 1 1 140px;
-  max-width: 380px;
-  min-width: 140px;
+  position: relative;
+  flex: 1 1 200px;
+  max-width: 468px;
+  min-width: 160px;
+  container-type: inline-size;
+  container-name: flow-card;
   background: #fff;
   border: 1.5px solid var(--line);
-  border-left: 5px solid var(--green);
-  border-radius: 10px;
-  box-shadow: 0 2px 6px rgba(21, 46, 43, 0.06);
-}
-.flow-card.kind-check {
-  border-left-color: var(--orange);
+  border-left: 4px solid var(--role-ink, var(--green));
+  border-radius: 11px;
+  box-shadow:
+    0 2px 6px rgba(21, 46, 43, 0.055),
+    0 1px 2px rgba(21, 46, 43, 0.03);
 }
 .flow-card.selected {
-  border-color: var(--green);
-  box-shadow: 0 0 0 3px rgba(0, 77, 42, 0.16);
-}
-.flow-card.kind-check.selected {
-  border-color: var(--orange);
-  box-shadow: 0 0 0 3px rgba(166, 93, 0, 0.16);
+  border-color: var(--role-ink, var(--green));
+  box-shadow:
+    0 0 0 3px var(--role-ring, rgba(0, 77, 42, 0.16)),
+    0 4px 12px rgba(21, 46, 43, 0.08);
 }
 .flow-card-main {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  display: grid;
+  grid-template-columns: 146px minmax(0, 1fr);
+  align-items: stretch;
   width: 100%;
   text-align: left;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9px;
+  overflow: hidden;
   background: transparent;
-  padding: 11px 13px;
+  padding: 0;
   font-weight: 400;
 }
 .flow-card-main:hover:not(:disabled) {
-  background: var(--surface);
+  background: transparent;
+}
+.flow-card-pattern {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 11px 10px 12px;
+  background: var(--role-bg, var(--tint-green));
+  border-right: 1px solid var(--role-border, var(--line));
+}
+.flow-pattern-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.flow-step-num {
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--role-text, var(--muted));
+  opacity: 0.72;
+}
+.flow-pattern-name {
+  font-size: 0.81rem;
+  font-weight: 650;
+  line-height: 1.22;
+  color: var(--role-text, var(--ink));
+}
+.flow-pattern-specs {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  margin-top: 1px;
+}
+.flow-agent-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--role-border, var(--line));
+  color: var(--role-text, var(--ink));
+  font-size: 0.71rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.flow-pattern-config {
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.28;
+  color: var(--role-text, var(--muted));
+  opacity: 0.88;
+}
+.flow-card-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 14px;
+  background: #fff;
+  transition: background-color 0.15s;
+}
+.flow-card-main:hover:not(:disabled) .flow-card-body {
+  background: #fafcfb;
 }
 .flow-card-top {
   display: flex;
@@ -724,43 +843,49 @@ dialog.modal-wide {
   gap: 8px;
 }
 .flow-out {
-  font-size: 0.72rem;
+  font-size: 0.69rem;
   font-weight: 600;
-  color: var(--muted);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--tint-green);
+  color: var(--green);
+  border: 1px solid #c5d9ce;
   white-space: nowrap;
 }
 .flow-name {
   font-family: var(--display);
-  font-size: 1.14rem;
+  font-size: 1.12rem;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.22;
   color: var(--ink);
 }
-.flow-meta {
-  font-size: 0.8rem;
-  color: var(--muted);
-}
 .flow-task {
-  margin-top: 3px;
-  font-size: 0.85rem;
-  line-height: 1.42;
+  font-size: 0.83rem;
+  line-height: 1.44;
+  color: #364945;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  line-clamp: 1;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
 }
+.flow-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
 .flow-unread {
-  margin-top: 4px;
-  font-size: 0.77rem;
+  margin-top: 2px;
+  font-size: 0.76rem;
   font-style: italic;
   color: var(--orange);
 }
 .flow-finding {
-  margin-top: 6px;
+  margin-top: 4px;
   padding: 4px 8px;
   border-radius: 6px;
-  font-size: 0.79rem;
+  font-size: 0.78rem;
   font-weight: 500;
   line-height: 1.35;
 }
@@ -776,33 +901,104 @@ dialog.modal-wide {
   background: var(--tint-green);
   color: var(--ink);
 }
-/* Duplicate and Delete float above the selected card, in the gap between rows, so selecting
-   a step never changes a card's height and nothing below it moves. They sit at the left,
-   clear of the connector, its "+" and its label, which run down the middle and to the right. */
-.flow-card {
-  position: relative;
+/* Narrow cards (parallel sibling rows or small phones) stack the Pattern pane into a tinted
+   header band above the white Task body, preserving the same visual separation cleanly. */
+@container flow-card (max-width: 359px) {
+  .flow-card-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flow-card-pattern {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 4px 8px;
+    padding: 7px 11px;
+    border-right: 0;
+    border-bottom: 1px solid var(--role-border, var(--line));
+  }
+  .flow-pattern-head {
+    gap: 5px;
+  }
+  .flow-sym .topo-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .flow-step-num {
+    order: -1;
+  }
+  .flow-pattern-specs {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    margin-top: 0;
+    margin-left: auto;
+  }
+  .flow-card-body {
+    padding: 10px 11px;
+  }
 }
+/* Duplicate and Delete float above the selected card as one compact white pill toolbar in
+   the gap between rows, so selecting a step never changes a card's height and nothing below
+   it moves. They sit at the left, clear of the vertical connector running down the middle. */
 .flow-card-actions {
   position: absolute;
   left: -1px;
-  bottom: calc(100% + 6px);
+  bottom: calc(100% + 7px);
   z-index: 6;
-  display: flex;
-  gap: 6px;
-}
-.flow-card-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
   background: #fff;
-  box-shadow: 0 1px 3px rgba(21, 46, 43, 0.12);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 3px 10px rgba(21, 46, 43, 0.12);
+}
+.flow-card-actions .flow-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 0.76rem;
+}
+.flow-card-actions .flow-action-btn + .flow-action-btn {
+  position: relative;
+  margin-left: 2px;
+}
+.flow-card-actions .flow-action-btn + .flow-action-btn::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  top: 5px;
+  bottom: 5px;
+  width: 1px;
+  background: var(--line);
+}
+.flow-card-actions .flow-action-btn:hover:not(:disabled) {
+  background: var(--tint-green);
+  border-color: transparent;
+}
+.flow-card-actions .flow-action-btn.danger:hover:not(:disabled) {
+  background: var(--rust-bg);
+  color: var(--rust);
+  border-color: transparent;
 }
 .flow-label {
   position: absolute;
   pointer-events: none;
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 500;
-  color: #254b40;
-  background: rgba(248, 241, 235, 0.95);
-  padding: 1px 6px;
-  border-radius: 4px;
+  color: #36524b;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(199, 211, 205, 0.75);
+  padding: 1px 8px;
+  border-radius: 999px;
+  box-shadow: 0 1px 2px rgba(21, 46, 43, 0.04);
   white-space: nowrap;
 }
 .flow-label-next {
@@ -810,13 +1006,17 @@ dialog.modal-wide {
 }
 .flow-label-gutter {
   transform: translate(-50%, -50%);
-  max-width: 96px;
+  max-width: 102px;
   white-space: normal;
   text-align: center;
-  line-height: 1.2;
+  line-height: 1.22;
+  border-radius: 8px;
+  padding: 2px 7px;
 }
 .flow-label-gutter.retry {
-  color: var(--orange);
+  background: rgba(251, 242, 230, 0.96);
+  border-color: #e6caa5;
+  color: #8a4c00;
   font-weight: 600;
 }
 .flow-insert {
@@ -857,12 +1057,23 @@ dialog.modal-wide {
   overflow-y: auto;
 }
 .step-menu-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 4px 8px 6px;
   font-size: 0.7rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
   font-weight: 600;
+}
+.step-menu-group[data-role] .step-menu-title::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--role-ink);
+  flex-shrink: 0;
 }
 .step-menu-main {
   display: flex;
@@ -872,6 +1083,10 @@ dialog.modal-wide {
   text-align: left;
   border-color: transparent;
   padding: 7px 8px;
+}
+.step-menu-main:hover:not(:disabled) {
+  background: var(--role-bg, var(--tint-green));
+  border-color: var(--role-border, transparent);
 }
 .step-menu-main strong {
   display: block;
@@ -885,20 +1100,17 @@ dialog.modal-wide {
   color: var(--muted);
 }
 .step-menu-sym {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   flex-shrink: 0;
-  border-radius: 6px;
-  background: var(--tint-green);
-  color: var(--green);
+  border-radius: 7px;
+  background: var(--role-bg, var(--tint-green));
+  color: var(--role-ink, var(--green));
+  border: 1px solid var(--role-border, transparent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 0.9rem;
-}
-.step-menu-sym.check {
-  background: var(--orange-bg);
-  color: var(--orange);
 }
 .step-menu-divider {
   height: 1px;
@@ -917,37 +1129,25 @@ dialog.modal-wide {
   gap: 5px;
   padding: 5px 9px;
   border-radius: 999px;
-  border: 1px solid rgba(0, 77, 42, 0.24);
-  background: var(--tint-green);
-  color: var(--green);
+  border: 1px solid var(--role-border, rgba(0, 77, 42, 0.24));
+  background: var(--role-bg, var(--tint-green));
+  color: var(--role-text, var(--green));
   font-size: 0.78rem;
   font-weight: 600;
   line-height: 1.2;
 }
 .step-menu-pill:hover,
 .step-menu-pill:focus-visible {
-  background: #dce9e2;
-  border-color: var(--green);
-}
-.step-menu-pill.check {
-  background: var(--orange-bg);
-  color: var(--orange);
-  border-color: rgba(166, 93, 0, 0.26);
-}
-.step-menu-pill.check:hover,
-.step-menu-pill.check:focus-visible {
-  background: #f6e2cb;
-  border-color: var(--orange);
+  background: var(--role-bg, #dce9e2);
+  border-color: var(--role-ink, var(--green));
+  filter: brightness(0.97);
 }
 .flow-sym {
   display: inline-flex;
   align-items: center;
-  vertical-align: -2px;
+  justify-content: center;
   font-weight: 600;
-  color: var(--green);
-}
-.flow-card.kind-check .flow-sym {
-  color: var(--orange);
+  color: var(--role-ink, var(--green));
 }
 .topo-icon {
   display: block;
@@ -1642,15 +1842,26 @@ dialog.modal-wide {
 .palette-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 .palette-group-title {
-  padding: 3px 6px 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 2px;
   font-size: 0.65rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
+}
+.palette-group[data-role] .palette-group-title::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--role-ink);
+  flex-shrink: 0;
 }
 .palette-item {
   position: relative;
@@ -1658,21 +1869,28 @@ dialog.modal-wide {
 .palette-btn {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   width: 100%;
-  padding: 5px 6px;
+  padding: 4px 6px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
   text-align: left;
   font-size: 0.82rem;
   cursor: grab;
 }
+.palette-btn:hover:not(:disabled) {
+  background: var(--role-bg, var(--tint-green));
+  border-color: var(--role-border, #8aa598);
+}
 /* A pattern that is picked up and waiting for a slot in the flow. */
 .palette-btn.held {
-  border-color: var(--green);
-  background: var(--tint-green);
-  box-shadow: 0 0 0 3px rgba(0, 77, 42, 0.16);
+  border-color: var(--role-ink, var(--green));
+  background: var(--role-bg, var(--tint-green));
+  box-shadow: 0 0 0 3px var(--role-ring, rgba(0, 77, 42, 0.16));
 }
 .palette-btn.held .palette-name {
-  color: var(--green);
+  color: var(--role-text, var(--green));
 }
 .palette-btn:active {
   cursor: grabbing;
@@ -1680,12 +1898,12 @@ dialog.modal-wide {
 .palette-grip {
   flex-shrink: 0;
   margin-left: auto;
-  color: #9ba8a3;
+  color: #aebbb6;
   transition: color 0.12s;
 }
 .palette-btn:hover .palette-grip,
 .palette-btn:focus-visible .palette-grip {
-  color: var(--green);
+  color: var(--role-ink, var(--green));
 }
 .palette-text {
   flex: 1;
@@ -1750,20 +1968,12 @@ body[data-drag-step] .canvas-status-line {
   pointer-events: none;
 }
 
-/* A card is a name, one line of type and setting, and one line of what it does. */
-.flow-card-top {
-  align-items: baseline;
-}
-.flow-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 6px;
-}
+/* Extra non-shared workflow inputs wired directly to a downstream step. */
 .flow-chip {
-  padding: 0 6px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: var(--tint-green);
+  border: 1px solid #c5d9ce;
   color: var(--green);
   font-size: 0.72rem;
   font-weight: 600;
@@ -1773,10 +1983,11 @@ body[data-drag-step] .canvas-status-line {
 /* The workflow's inputs, as the node the flow starts from. */
 .flow-input {
   flex: 0 1 auto;
-  max-width: 380px;
+  max-width: 468px;
   background: #fff;
   border: 1.5px dashed #8aa598;
   border-radius: 999px;
+  box-shadow: 0 1px 3px rgba(21, 46, 43, 0.04);
 }
 .flow-input.selected {
   border-style: solid;
@@ -1982,31 +2193,119 @@ body[data-drag-step] .flow-insert::after {
   border-color: #fff;
 }
 
-/* What the workflow does, above the input node: the first thing read on a workflow the
-   visitor has not met. A click opens Workflow details, where it is edited. */
-.flow-about {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
+/* Editorial workflow brief above the input node: description, step/run scale, and example run
+   in one calm block visible above the fold. */
+.flow-brief {
   position: relative;
   z-index: 1;
-  max-width: 540px;
-  margin: 0 auto 16px;
-  padding: 2px 8px;
+  max-width: 520px;
+  margin: 0 auto 14px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.84);
+  border: 1px solid rgba(199, 211, 205, 0.9);
+  border-radius: 12px;
+  box-shadow: 0 1px 4px rgba(21, 46, 43, 0.045);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.flow-brief.is-compact {
+  width: fit-content;
+  padding: 7px 14px;
+  border-radius: 999px;
+}
+.flow-about {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 2px 4px;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--muted);
+  color: #243d39;
   font-size: 0.86rem;
   font-weight: 400;
-  line-height: 1.45;
-  text-align: center;
+  line-height: 1.48;
+  text-align: left;
+}
+.flow-about-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+}
+.flow-about-edit {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--muted);
+  opacity: 0.35;
+  transition:
+    opacity 0.15s,
+    color 0.15s;
 }
 .flow-about:hover:not(:disabled),
 .flow-about:focus-visible {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--surface);
   color: var(--ink);
+}
+.flow-about:hover .flow-about-edit,
+.flow-about:focus-visible .flow-about-edit {
+  opacity: 1;
+  color: var(--green);
+}
+.flow-brief-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(199, 211, 205, 0.55);
+}
+.flow-brief-bar:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.flow-brief-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.77rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.flow-brief-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.flow-brief-sep {
+  opacity: 0.5;
+}
+.flow-brief-add-desc {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 0.77rem;
+  font-weight: 500;
+  color: var(--green);
+}
+.flow-brief-add-desc:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.flow-brief-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 /* The same line under the Run dialog's title. */
 .run-about {
@@ -2027,6 +2326,7 @@ body[data-drag-step] .flow-insert::after {
    mark is a colour and nothing else, so nothing moves; it fades unless the reader asks for
    reduced motion. */
 .flow-card,
+.flow-card-body,
 .flow-output,
 .flow-label {
   transition:
@@ -2035,10 +2335,12 @@ body[data-drag-step] .flow-insert::after {
     color 0.6s;
 }
 .flow-card.flash {
-  background-color: #dcebe2;
   border-top-color: var(--green);
   border-right-color: var(--green);
   border-bottom-color: var(--green);
+}
+.flow-card.flash .flow-card-body {
+  background-color: #dcebe2;
 }
 .flow-output.flash {
   background-color: #dcebe2;
@@ -2046,13 +2348,16 @@ body[data-drag-step] .flow-insert::after {
 }
 .flow-label.flash {
   background-color: var(--green);
+  border-color: var(--green);
   color: #fff;
 }
 .flow-wire.flash {
-  stroke: var(--green-hover);
+  stroke: var(--green);
+  stroke-width: 2.2;
 }
 @media (prefers-reduced-motion: reduce) {
   .flow-card,
+  .flow-card-body,
   .flow-output,
   .flow-label {
     transition: none;
@@ -2192,7 +2497,7 @@ body[data-drag-step] .flow-add {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  margin-top: 56px;
+  margin-top: 46px;
 }
 @media (max-width: 760px) {
   .flow-output-row {
@@ -2200,10 +2505,11 @@ body[data-drag-step] .flow-add {
   }
 }
 .flow-output {
-  max-width: 380px;
-  background: #fff;
-  border: 1.5px dashed #8aa598;
+  max-width: 468px;
+  background: #f9fbfa;
+  border: 1.5px solid #4a7262;
   border-radius: 999px;
+  box-shadow: 0 2px 5px rgba(21, 46, 43, 0.06);
 }
 .flow-output.selected {
   border-style: solid;
@@ -2227,14 +2533,19 @@ body[data-drag-step] .flow-add {
   color: var(--ink);
 }
 .flow-example-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border-radius: 999px;
-  padding: 4px 12px;
-  background: rgba(255, 255, 255, 0.9);
-  border-color: var(--line);
+  padding: 3px 10px;
+  background: var(--tint-green);
+  border-color: #b7cfc2;
   color: var(--green);
+  font-size: 0.76rem;
+  font-weight: 600;
 }
 .flow-example-btn:hover:not(:disabled) {
-  background: var(--tint-green);
+  background: #deebe4;
   border-color: var(--green);
 }
 /* The connector to the output node runs behind the end slot, as the others run behind "+". */

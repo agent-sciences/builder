@@ -26,6 +26,7 @@ import {
   convertStepToComponent,
   resolveComponent,
   stepExampleState,
+  stepIconKind,
   type ComponentId,
   type InspectorTrait,
 } from '../core/components.ts';
@@ -37,7 +38,7 @@ import {
   type PlatformId,
 } from '../core/platforms.ts';
 import { compileStepPreview } from '../core/compile.ts';
-import { CloseIcon } from './icons.tsx';
+import { CloseIcon, TopologyIcon } from './icons.tsx';
 
 /**
  * A number box that lets the user type freely. A value inside the allowed range is applied at
@@ -158,6 +159,7 @@ export function Inspector({
   onFlushHistory,
   onSelect,
   onSelectInputs,
+  onSelectOutput,
   onShowDetails,
   onShowExample,
   onClose,
@@ -174,6 +176,8 @@ export function Inspector({
   onSelect: (id: string) => void;
   /** Opens the Workflow inputs panel (e.g. from the "Change" link on shared inputs). */
   onSelectInputs?: () => void;
+  /** Opens the Workflow output panel (where example runs are edited). */
+  onSelectOutput?: () => void;
   /** Switches the panel from a step to the workflow's details. */
   onShowDetails: () => void;
   /** Opens the packaged example run walkthrough when the workflow includes one. */
@@ -548,6 +552,41 @@ export function Inspector({
           />
         </label>
 
+        {(hasExampleRun(system) || onSelectOutput) && (
+          <div className="inspector-section">
+            <h3>Example run</h3>
+            {hasExampleRun(system) ? (
+              <div className="subcard">
+                <p className="muted inspector-help" style={{ marginTop: 0 }}>
+                  {system.exampleRun?.stats?.trim() ||
+                    system.exampleRun?.note?.trim() ||
+                    'Includes a recorded example output shown at the top of the workflow.'}
+                </p>
+                <div className="row-tight">
+                  {onShowExample && (
+                    <button type="button" className="small" onClick={onShowExample}>
+                      Preview example
+                    </button>
+                  )}
+                  {onSelectOutput && (
+                    <button type="button" className="small subtle" onClick={onSelectOutput}>
+                      Edit example
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              onSelectOutput && (
+                <div>
+                  <button type="button" className="small" onClick={onSelectOutput}>
+                    + Add example output
+                  </button>
+                </div>
+              )
+            )}
+          </div>
+        )}
+
         <details
           className="inspector-fold advanced-fold"
           open={settingsAdvancedOpen}
@@ -711,10 +750,13 @@ export function Inspector({
       aria-label="Step settings"
       onBlurCapture={() => onFlushHistory?.()}
     >
-      <div className="inspector-head">
+      <div className="inspector-head" data-role={comp.role}>
         <div className="section-row">
-          <span className="eyebrow">
-            Step {stepNumber} · {comp.name}
+          <span className="eyebrow inspector-role-pill">
+            <TopologyIcon kind={stepIconKind(step)} size={14} />
+            <span>
+              Step {stepNumber} · {comp.name}
+            </span>
           </span>
           <button
             type="button"
