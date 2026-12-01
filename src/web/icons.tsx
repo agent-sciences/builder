@@ -123,6 +123,16 @@ export const ExampleIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Compact branch glyph for the floating step action pill. */
+export const BranchIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="4.5" cy="4" r="1.5" />
+    <circle cx="4.5" cy="12" r="1.5" />
+    <circle cx="11.5" cy="12" r="1.5" />
+    <path d="M4.5 5.5v5M4.5 7.5h4.5a2.5 2.5 0 012.5 2.5v.5" />
+  </Icon>
+);
+
 /** Compact duplicate glyph for the floating step action pill. */
 export const CopyIcon = (props: IconProps) => (
   <Icon {...props}>

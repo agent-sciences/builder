@@ -2,17 +2,16 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import {
   hasExampleRun,
-  orderedSteps,
   parseRepoIndexJson,
-  parseSystemJson,
   repoIndexSchema,
-  systemPrinciples,
   systemRevision,
-  validateSystem,
   type AgentSystem,
   type RepoIndex,
   type RepoIndexEntry,
 } from './schema.ts';
+import { orderedSteps } from './graph.ts';
+import { systemPrinciples } from './components.ts';
+import { parseSystemJson, validateSystem } from './diagnostics.ts';
 import { estimateCalls, PLATFORMS, recommendPlatforms } from './platforms.ts';
 import { compileReadmeSpec, compileShortPrompt } from './compile.ts';
 import { renderDarkModeSafeSvg } from './diagram.ts';
@@ -156,12 +155,40 @@ export function buildWorkflowPromptUrl(
   return { pageUrl, promptUrl, rawReadmeUrl };
 }
 
-function normalizeSubdir(subdir?: string): string {
-  const clean = (subdir ?? '').trim().replace(/^\/+|\/+$/g, '');
-  if (clean && clean.split('/').some((seg) => seg === '..' || seg === '.')) {
-    throw new Error('Subfolder path must stay inside the repository.');
+/**
+ * Validates an optional repository subfolder path. Returns a plain-English error message if
+ * invalid, or `undefined` when valid (including empty string for repo root).
+ */
+export function validateSubdir(subdir?: string): string | undefined {
+  const raw = (subdir ?? '').trim();
+  if (!raw) return undefined;
+  if (raw.includes('\\')) {
+    return 'Use forward slashes ("/") in the folder path, not backslashes.';
   }
-  return clean;
+  if (raw.includes('//')) {
+    return 'Folder path cannot contain empty segments ("//").';
+  }
+  const clean = raw.replace(/^\/+|\/+$/g, '');
+  if (!clean) return undefined;
+  if (clean.split('/').some((seg) => seg === '..' || seg === '.')) {
+    return 'Subfolder path must stay inside the repository.';
+  }
+  return undefined;
+}
+
+function normalizeSubdir(subdir?: string): string {
+  const error = validateSubdir(subdir);
+  if (error) {
+    throw new Error(error);
+  }
+  return (subdir ?? '').trim().replace(/^\/+|\/+$/g, '');
+}
+
+function escapeMarkdownCell(text: string): string {
+  return text
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\|/g, '\\|')
+    .trim();
 }
 
 function encodePathSegments(path: string): string {
@@ -482,7 +509,7 @@ export function buildMultiWorkflowRepo(
       .filter((id) => id === 'chatgpt-paid' || id === 'claude-paid')
       .map((id) => (id === 'chatgpt-paid' ? 'ChatGPT' : 'Claude'))
       .join(', ');
-    const row = `| [**${system.name}**](./${system.id}/) | ${system.description} | ${principles} | ${platformsLabel || 'Coding agents'} | [Edit →](${bundle.editUrl}) |`;
+    const row = `| [**${escapeMarkdownCell(system.name)}**](./${system.id}/) | ${escapeMarkdownCell(system.description)} | ${escapeMarkdownCell(principles)} | ${platformsLabel || 'Coding agents'} | [Edit →](${bundle.editUrl}) |`;
     const key = group ?? '';
     const list = groupedRows.get(key) ?? [];
     list.push(row);
@@ -779,10 +806,12 @@ export async function loadFromGitHub(
   }
   const repo = parsed.repo;
   const effectiveRef = source.ref?.trim() || parsed.ref;
-  const rawPath = (source.path?.trim() || parsed.path || '').replace(/^\/+|\/+$/g, '');
-  if (rawPath && rawPath.split('/').some((seg) => seg === '..')) {
-    throw new Error('Path must stay inside the repository.');
+  const rawPathInput = source.path?.trim() || parsed.path || '';
+  const pathError = validateSubdir(rawPathInput);
+  if (pathError) {
+    throw new Error(pathError);
   }
+  const rawPath = rawPathInput.replace(/^\/+|\/+$/g, '');
 
   const candidateRefs = effectiveRef ? [effectiveRef] : ['main', 'master'];
   const buildRawUrl = (ref: string, filePath: string) =>
@@ -847,9 +876,14 @@ export async function loadFromGitHub(
     if (indexRes.ok) {
       const catalog = parseRepoIndexJson(indexRes.text, repo);
       const wanted = source.system?.trim();
-      const chosen =
-        (wanted ? catalog.workflows.find((w) => w.id === wanted) : undefined) ??
-        catalog.workflows[0];
+      const chosen = wanted ? catalog.workflows.find((w) => w.id === wanted) : catalog.workflows[0];
+      if (!chosen) {
+        throw new Error(
+          wanted
+            ? `Workflow "${wanted}" was not found in ${repo}.`
+            : `Catalog index.json in ${repo} has no workflows.`,
+        );
+      }
       const entryDir = normalizeSubdir(chosen.path);
       const filePath = entryDir.endsWith('.json') ? entryDir : `${entryDir}/system.json`;
       const wfUrl = buildRawUrl(ref, filePath);

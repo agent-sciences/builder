@@ -1,14 +1,10 @@
 import { useMemo } from 'react';
-import {
-  DEFAULT_WORKFLOW_NAME,
-  orderedSteps,
-  resolveOutputStep,
-  systemRevision,
-  type AgentSystem,
-} from '../core/schema.ts';
+import { DEFAULT_WORKFLOW_NAME, systemRevision, type AgentSystem } from '../core/schema.ts';
+import { analyzeGraph } from '../core/graph.ts';
 import { resolveComponent } from '../core/components.ts';
 import { Dialog } from './Dialog.tsx';
 import { CloseIcon } from './icons.tsx';
+import { SafeMarkdown } from './SafeMarkdown.tsx';
 
 /**
  * Walkthrough of a workflow's packaged example inputs, intermediate step outputs, and final
@@ -28,8 +24,9 @@ export function ExampleDialog({
   onClose: () => void;
 }) {
   const ex = system.exampleRun;
-  const steps = useMemo(() => orderedSteps(system), [system]);
-  const outStep = useMemo(() => resolveOutputStep(system), [system]);
+  const graph = useMemo(() => analyzeGraph(system), [system]);
+  const steps = graph.ordered;
+  const outStep = graph.outputStep;
   const name = system.name || DEFAULT_WORKFLOW_NAME;
 
   const exampleInputs = useMemo(
@@ -64,7 +61,6 @@ export function ExampleDialog({
     [steps, ex?.stepOutputs, finalOutput, outStep?.id],
   );
 
-  const outputStepNumber = outStep ? steps.findIndex((s) => s.id === outStep.id) + 1 : 0;
   const currentRev = useMemo(() => systemRevision(system), [system]);
   const recordedRev = ex?.revision?.trim() ?? '';
   const isStale = Boolean(
@@ -120,14 +116,9 @@ export function ExampleDialog({
             <div className="example-card example-card-output">
               <div className="example-card-label">
                 <span>{system.outputName}</span>
-                {outStep && outputStepNumber > 0 && (
-                  <span className="muted">
-                    {' '}
-                    · from step {outputStepNumber} ({outStep.name})
-                  </span>
-                )}
+                {outStep && <span className="muted"> · from {outStep.name}</span>}
               </div>
-              <pre className="example-text">{finalOutput}</pre>
+              <SafeMarkdown text={finalOutput} />
             </div>
           </section>
         )}
@@ -151,7 +142,7 @@ export function ExampleDialog({
                         </span>
                       </span>
                     </summary>
-                    <pre className="example-text example-step-body">{output}</pre>
+                    <SafeMarkdown text={output} className="example-step-body" />
                   </details>
                 );
               })}

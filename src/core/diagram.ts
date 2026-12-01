@@ -1,13 +1,9 @@
-import {
-  isMainSessionStep,
-  orderedSteps,
-  resolveOutputStep,
-  type AgentSystem,
-  type WorkflowStep,
-} from './schema.ts';
+import type { AgentSystem, WorkflowStep } from './schema.ts';
+import { analyzeGraph } from './graph.ts';
 import { retryEdgeLabel } from './flow.ts';
 import {
   COMPONENT_ROLE_COLORS,
+  formatMeta,
   resolveComponent,
   stepIconKind,
   type ComponentIconKind,
@@ -31,63 +27,6 @@ const esc = (value: string) =>
 
 const clip = (value: string, max: number) =>
   value.length > max ? value.slice(0, max - 1).trimEnd() + '…' : value;
-
-function stepBadge(step: WorkflowStep): string {
-  switch (step.kind) {
-    case 'single':
-      if (isMainSessionStep(step)) {
-        return step.capabilities?.includes('image-generation')
-          ? '1 agent · main session · image'
-          : '1 agent · main session';
-      }
-      if (step.outputMode === 'split') {
-        return step.splitCap === false
-          ? `Splits into ${step.itemCount ?? 5} · 1 call`
-          : `Splits into up to ${step.itemCount ?? 5} · 1 call`;
-      }
-      if (step.outputMode === 'unusual') return `${step.itemCount ?? 5} unusual options · 1 call`;
-      if (step.outputMode === 'combine') return 'Merges all · keeps tensions';
-      return '1 agent · fresh context';
-    case 'parallel': {
-      if (step.roles?.length) return `${step.members} angles · isolated`;
-      return `${step.members} isolated · no peer drafts`;
-    }
-    case 'map':
-      return '1 per item · isolated';
-    case 'team':
-      return step.roles?.length
-        ? `${step.members} roles · blind R1 → R${step.rounds}`
-        : `${step.members} agents · blind R1 → R${step.rounds}`;
-    case 'choose': {
-      const keep = step.keepCount ?? 1;
-      return keep > 1 ? `Passes top ${keep} only` : 'Passes winner only';
-    }
-    case 'human':
-      return 'Pauses for your reply';
-    case 'check': {
-      const n = step.evaluators ?? 1;
-      const retryWord = step.retry?.maxRetries === 1 ? 'retry' : 'retries';
-      if (step.strategy === 'counterfactual') {
-        if (n > 1) {
-          return step.retry
-            ? `Counterfactual (${n}) · ${step.retry.maxRetries} ${retryWord}`
-            : `Counterfactual · ${n} judges`;
-        }
-        return step.retry
-          ? `Counterfactual · max ${step.retry.maxRetries} ${retryWord}`
-          : 'Counterfactual check';
-      }
-      if (n > 1) {
-        return step.retry
-          ? `${n} uninvolved · max ${step.retry.maxRetries} ${retryWord}`
-          : `${n} uninvolved reviewers`;
-      }
-      return step.retry
-        ? `Uninvolved · max ${step.retry.maxRetries} ${retryWord}`
-        : 'Uninvolved reviewer';
-    }
-  }
-}
 
 function stepTag(step: WorkflowStep): string {
   const comp = resolveComponent(step);
@@ -126,31 +65,17 @@ function miniIconSvg(kind: ComponentIconKind, color: string): string {
 }
 
 export function renderDarkModeSafeSvg(system: AgentSystem): string {
-  const steps = orderedSteps(system);
-  const rank = new Map<string, number>();
-  for (const step of steps) {
-    const upstreamRanks = step.inputs
-      .filter((r) => !r.startsWith('$input:'))
-      .map((id) => rank.get(id) ?? 0);
-    rank.set(step.id, upstreamRanks.length ? Math.max(...upstreamRanks) + 1 : 0);
-  }
+  const graph = analyzeGraph(system);
+  const steps = graph.ordered;
 
-  const columns = new Map<number, WorkflowStep[]>();
-  for (const step of steps) {
-    const c = rank.get(step.id) ?? 0;
-    const list = columns.get(c) ?? [];
-    list.push(step);
-    columns.set(c, list);
-  }
-
-  const maxCol = Math.max(0, ...columns.keys());
-  const maxRows = Math.max(1, ...[...columns.values()].map((list) => list.length));
+  const maxCol = Math.max(0, graph.waves.length - 1);
+  const maxRows = Math.max(1, ...graph.waves.map((wave) => wave.length));
   const hasRetry = steps.some((s) => s.kind === 'check' && s.retry);
   const extraTop = hasRetry ? 40 : 0;
 
   const pos = new Map<string, { x: number; y: number }>();
   for (let c = 0; c <= maxCol; c++) {
-    const colSteps = columns.get(c) ?? [];
+    const colSteps = graph.waves[c] ?? [];
     const colHeight = colSteps.length * CARD_H + (colSteps.length - 1) * ROW_GAP;
     const totalHeight = maxRows * CARD_H + (maxRows - 1) * ROW_GAP;
     const startY = PAD_TOP + extraTop + (totalHeight - colHeight) / 2;
@@ -163,8 +88,8 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
   }
 
   const isSkipSameBand = (fromId: string, toId: string): boolean => {
-    const fromCol = rank.get(fromId) ?? 0;
-    const toCol = rank.get(toId) ?? 0;
+    const fromCol = graph.rankOf[fromId] ?? 0;
+    const toCol = graph.rankOf[toId] ?? 0;
     if (toCol - fromCol <= 1) return false;
     const fromPos = pos.get(fromId);
     const toPos = pos.get(toId);
@@ -185,8 +110,7 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
   const cardsBottom = PAD_TOP + extraTop + maxRows * CARD_H + (maxRows - 1) * ROW_GAP;
   const height = cardsBottom + extraBottom + PAD_BOTTOM;
 
-  const stepById = new Map(steps.map((s) => [s.id, s]));
-  const outStep = resolveOutputStep(system);
+  const outStep = graph.outputStep;
 
   const edgesSvg: string[] = [];
   const labelsSvg: string[] = [];
@@ -195,7 +119,7 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
     const to = pos.get(step.id)!;
     for (const ref of step.inputs) {
       if (ref.startsWith('$input:')) continue;
-      const fromStep = stepById.get(ref);
+      const fromStep = graph.stepById.get(ref);
       const from = pos.get(ref);
       if (!from || !fromStep) continue;
       const label = clip(fromStep.outputLabel || '', 18);
@@ -240,7 +164,7 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
     if (step.kind === 'check' && step.retry) {
       const from = pos.get(step.id);
       const target = pos.get(step.retry.targetStepId);
-      const targetStep = stepById.get(step.retry.targetStepId);
+      const targetStep = graph.stepById.get(step.retry.targetStepId);
       if (from && target && targetStep) {
         const x1 = from.x + CARD_W / 2;
         const y1 = from.y;
@@ -280,7 +204,7 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
         ? `  <text class="out-pill" x="${CARD_W - 12}" y="22" text-anchor="end">Output</text>`
         : '',
       `  <text class="name" x="14" y="47">${esc(clip(step.name, 22))}</text>`,
-      `  <text class="meta" x="14" y="67">${esc(clip(stepBadge(step), 31))}</text>`,
+      `  <text class="meta" x="14" y="67">${esc(clip(formatMeta(step, 'svg'), 31))}</text>`,
       `</g>`,
     ]
       .filter(Boolean)

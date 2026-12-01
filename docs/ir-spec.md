@@ -1,16 +1,20 @@
 # RFC: Execution Kernel IR, Lowering Pipeline, and Backend Conformance
 
-**Status:** Draft (Revision 2 — Kernel-first specification)  
-**Scope:** `@agent-sciences/builder` and external target runtimes (including Python/Shepherd and LangGraph)  
-**Companion docs:** [Concepts and design direction](concepts.md) · [Architecture and execution contracts](architecture.md) · [Quality checks](quality.md)
+**Status:** Future roadmap RFC (Revision 2). Builder ships the seven-primitive `schemaVersion: 3` authoring kernel described in [architecture.md](architecture.md).
+
+**Scope:** `@agent-sciences/builder` and future external target runtimes (including Python/Shepherd and LangGraph)
+
+**Companion docs:** [Architecture and execution contracts](architecture.md) · [Studio README](../README.md)
 
 ---
 
 ## 1. Motivation & Milestone Scope
 
-Agent Systems aims to be a **full-featured portable runtime and open-source compiler at the modular layer above individual agents**—allowing researchers and practitioners to compose reusable organizational building blocks, run them natively, share them as verifiable packages, and compile one design down to heterogeneous platforms with different capability tiers (native runtime, LangGraph, ASRI [Shepherd](https://github.com/shepherd-agents/shepherd), Claude Code, Codex, and consumer chat).
+> **Current v3.0 baseline:** Agent Systems Studio currently ships as a static, zero-backend authoring studio and prompt compiler built on the 7-primitive `schemaVersion: 3` Layer-1/2 authoring contract (`single`, `parallel`, `map`, `team`, `choose`, `human`, `check`; see [architecture.md](architecture.md)). The sections below preserve the post-v3.0 Execution Kernel IR RFC for lowering onto native/programmatic runtimes (LangGraph, Shepherd, and a reference interpreter).
 
-The current alpha (`schemaVersion: 1`) validates the core idea, but exposes four structural limits:
+Agent Systems aims to grow into a **portable runtime and open-source compiler at the modular layer above individual agents**—allowing researchers and practitioners to compose reusable organizational building blocks, run them natively, share them as verifiable packages, and compile one design down to heterogeneous platforms with different capability tiers (native runtime, LangGraph, ASRI [Shepherd](https://github.com/shepherd-agents/shepherd), Claude Code, Codex, and consumer chat).
+
+The original `schemaVersion: 1` alpha exposed four structural limits that motivated this RFC:
 
 1. **Closed, overloaded node taxonomy.** `nodeSchema` (`src/core/model.ts`) hardcodes six component kinds (`worker`, `explorers`, `team`, `sampler`, `gate`, `subsystem`) and assumes every node is an LLM call. Community authors cannot define or share new organizational patterns without forking core schemas, validators, planners, runtimes, and emitters.
 2. **Duplicated, under-specified execution semantics.** Execution behavior is currently implemented separately across `src/runtime/execute.ts`, `src/core/emitters.ts`, and `src/core/compile.ts`. Without a normative graph-level transition boundary, even patched emitters diverge on observable behavior (for example, when two gates request concurrent revisions in the same wave).

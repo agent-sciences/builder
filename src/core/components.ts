@@ -1,4 +1,4 @@
-import { createStep, type AgentSystem, type StepKind, type WorkflowStep } from './schema.ts';
+import { isMainSessionStep, type AgentSystem, type StepKind, type WorkflowStep } from './schema.ts';
 
 export const COMPONENT_ROLES = ['explore', 'develop', 'converge', 'verify'] as const;
 export type ComponentRole = (typeof COMPONENT_ROLES)[number];
@@ -27,10 +27,10 @@ export interface RoleColorTokens {
  * dashed retry connectors.
  */
 export const COMPONENT_ROLE_COLORS: Record<ComponentRole, RoleColorTokens> = {
-  explore: { ink: '#1E5378', text: '#1B496B', bg: '#EEF4F8', border: '#C5D7E4' },
-  develop: { ink: '#004D2A', text: '#004D2A', bg: '#EDF3EF', border: '#BFD4C8' },
-  converge: { ink: '#62427A', text: '#583B6E', bg: '#F4F0F8', border: '#D7CBE0' },
-  verify: { ink: '#A65D00', text: '#8A4C00', bg: '#FBF2E6', border: '#E6CAA5' },
+  explore: { ink: '#1E5378', text: '#1B496B', bg: '#EAF2F7', border: '#C3D6E4' },
+  develop: { ink: '#004D2A', text: '#004D2A', bg: '#EBF3EE', border: '#BDD3C6' },
+  converge: { ink: '#62427A', text: '#583B6E', bg: '#F2EDF7', border: '#D4C7DF' },
+  verify: { ink: '#A65D00', text: '#8A4C00', bg: '#FBF0E2', border: '#E5C7A0' },
 };
 
 export type ComponentIconKind =
@@ -81,10 +81,30 @@ export type InspectorTrait =
   | 'inputs'
   | 'capabilities';
 
+export type ComponentEvidenceStatus = 'supported' | 'mixed' | 'adverse' | 'untested';
+
+export interface ComponentEvidence {
+  status: ComponentEvidenceStatus;
+  summary?: string;
+  guideSlug?: string;
+}
+
 export interface ComponentRecipe {
   id: string;
   label: string;
   apply: (step: WorkflowStep, system?: AgentSystem) => WorkflowStep;
+}
+
+export type MetaSurface = 'card' | 'svg';
+
+export interface StepActorMeta {
+  actorKind: 'agent' | 'human';
+  actorCount: string;
+  actorTitle: string;
+}
+
+export interface StepPatternMeta extends StepActorMeta {
+  config: string;
 }
 
 export interface ComponentDef {
@@ -92,6 +112,10 @@ export interface ComponentDef {
   role: ComponentRole;
   name: string;
   principle: string;
+  /** Optional override when a `check` step has a configured retry loop. */
+  principleWithRetry?: string;
+  /** Whether a verifier looping back here requests new directions (`explore`) or revisions (`revise`). */
+  retryBehavior?: 'explore' | 'revise';
   /** Compact operational second line for rail / menu rows (<= 27 chars). */
   railHelp: string;
   /** Plain-English Inspector description. */
@@ -104,6 +128,12 @@ export interface ComponentDef {
   criterionLabel?: string;
   traits: readonly InspectorTrait[];
   menuOnly?: boolean;
+  /** Phase D hook for empirical transfer-ledger evidence (omitted in v3.0 UI until scholar review). */
+  evidence?: ComponentEvidence;
+  /** Canonical actor badge metadata (icon kind, count, accessible title) for split Pattern cards. */
+  actorMeta: (step: WorkflowStep) => StepActorMeta;
+  /** Canonical operational badge formatter for SVG exports (<= 31 chars) and compact card metadata. */
+  formatMeta: (step: WorkflowStep, surface: MetaSurface) => string;
   create: (id: string, inputs: string[]) => WorkflowStep;
   recipes: ComponentRecipe[];
 }
@@ -122,12 +152,28 @@ export interface RailItem {
   menuOnly?: boolean;
 }
 
+const SINGLE_FRESH_AGENT: StepActorMeta = {
+  actorKind: 'agent',
+  actorCount: '1',
+  actorTitle: '1 fresh agent',
+};
+
+const checkActorMeta = (step: WorkflowStep): StepActorMeta => {
+  const n = step.kind === 'check' ? (step.evaluators ?? 1) : 1;
+  return {
+    actorKind: 'agent',
+    actorCount: String(n),
+    actorTitle: `${n} uninvolved ${n === 1 ? 'reviewer' : 'reviewers'}`,
+  };
+};
+
 export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
   'unusual-options': {
     id: 'unusual-options',
     role: 'explore',
     name: 'Unusual options',
     principle: 'Escape mode collapse',
+    retryBehavior: 'explore',
     railHelp: '1 agent · 5 uncommon ideas',
     shortHelp: 'One fresh agent generates uncommon options via tail sampling',
     useWhen:
@@ -136,6 +182,11 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     icon: 'unusual',
     taskLabel: 'What kinds of unusual options should this agent generate?',
     traits: ['task', 'itemCount', 'inputs', 'capabilities'],
+    actorMeta: () => SINGLE_FRESH_AGENT,
+    formatMeta: (step, surface) => {
+      const count = step.kind === 'single' ? (step.itemCount ?? 5) : 5;
+      return surface === 'svg' ? `${count} unusual options · 1 call` : `${count} options`;
+    },
     create: (id, inputs) => ({
       id,
       kind: 'single',
@@ -187,6 +238,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     role: 'explore',
     name: 'Work apart',
     principle: 'Prevent groupthink',
+    retryBehavior: 'explore',
     railHelp: '3 isolated · optional roles',
     shortHelp: 'Several agents work independently without seeing peer drafts',
     useWhen:
@@ -195,7 +247,32 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     icon: 'parallel',
     taskLabel: 'What should each isolated agent do?',
     traits: ['task', 'members', 'roles', 'inputs', 'capabilities'],
-    create: (id, inputs) => createStep('parallel', id, inputs),
+    actorMeta: (step) => {
+      const members = step.kind === 'parallel' ? step.members : 3;
+      return {
+        actorKind: 'agent',
+        actorCount: String(members),
+        actorTitle: `${members} isolated agents`,
+      };
+    },
+    formatMeta: (step, surface) => {
+      if (step.kind !== 'parallel') return 'isolated';
+      if (surface === 'svg') {
+        return step.roles?.length
+          ? `${step.members} angles · isolated`
+          : `${step.members} isolated · no peer drafts`;
+      }
+      return step.roles?.length ? `${step.roles.length} angles · isolated` : 'isolated';
+    },
+    create: (id, inputs) => ({
+      id,
+      kind: 'parallel',
+      name: 'Work apart',
+      members: 3,
+      task: 'Develop an independent take on the task without seeing other workers’ drafts.',
+      inputs,
+      outputLabel: 'Independent takes',
+    }),
     recipes: [
       {
         id: 'angles',
@@ -239,6 +316,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     role: 'develop',
     name: 'Work alone',
     principle: 'Clear scope',
+    retryBehavior: 'revise',
     railHelp: '1 fresh agent · draft/edit',
     shortHelp: 'One fresh agent drafts, edits, polishes, or renders media',
     useWhen: 'Use for single-track drafting, editing, polishing, or generating an image.',
@@ -246,7 +324,30 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     icon: 'single',
     taskLabel: 'What should this agent do?',
     traits: ['task', 'inputs', 'capabilities'],
-    create: (id, inputs) => createStep('single', id, inputs),
+    actorMeta: (step) =>
+      isMainSessionStep(step)
+        ? { actorKind: 'agent', actorCount: '1', actorTitle: '1 agent in main session' }
+        : SINGLE_FRESH_AGENT,
+    formatMeta: (step, surface) => {
+      if (isMainSessionStep(step)) {
+        if (surface === 'svg') {
+          return step.kind === 'single' && step.capabilities?.includes('image-generation')
+            ? '1 agent · main session · image'
+            : '1 agent · main session';
+        }
+        return 'main session';
+      }
+      return surface === 'svg' ? '1 agent · fresh context' : 'fresh context';
+    },
+    create: (id, inputs) => ({
+      id,
+      kind: 'single',
+      name: 'Work alone',
+      outputMode: 'single',
+      task: 'Complete this stage using only the supplied inputs and produce a crisp result.',
+      inputs,
+      outputLabel: 'Draft',
+    }),
     recipes: [
       {
         id: 'draft',
@@ -306,6 +407,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     role: 'develop',
     name: 'Split into parts',
     principle: 'Task decomposition',
+    retryBehavior: 'revise',
     railHelp: 'Break work into parts',
     shortHelp: 'One fresh agent divides the work into self-contained indexed parts',
     useWhen: 'Use before Work each apart to break an input into clean, non-overlapping pieces.',
@@ -314,6 +416,15 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     taskLabel: 'How should the work be divided into parts?',
     traits: ['task', 'itemCount', 'splitCap', 'inputs', 'capabilities'],
     menuOnly: true,
+    actorMeta: () => SINGLE_FRESH_AGENT,
+    formatMeta: (step, surface) => {
+      const count = step.kind === 'single' ? (step.itemCount ?? 5) : 5;
+      const exact = step.kind === 'single' && step.splitCap === false;
+      if (surface === 'svg') {
+        return exact ? `Splits into ${count} · 1 call` : `Splits into up to ${count} · 1 call`;
+      }
+      return exact ? `${count} parts` : `up to ${count} parts`;
+    },
     create: (id, inputs) => ({
       id,
       kind: 'single',
@@ -365,6 +476,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     role: 'develop',
     name: 'Work each apart',
     principle: 'Per-item isolation',
+    retryBehavior: 'revise',
     railHelp: '1 isolated agent per part',
     shortHelp: 'One isolated agent handles each upstream item without seeing other items',
     useWhen: 'Use after Split into parts or a list input to assign one isolated agent per item.',
@@ -373,7 +485,25 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     taskLabel: 'What should each agent do with its assigned item?',
     traits: ['task', 'listInput', 'maxItems', 'inputs', 'capabilities'],
     menuOnly: true,
-    create: (id, inputs) => createStep('map', id, inputs),
+    actorMeta: (step) => ({
+      actorKind: 'agent',
+      actorCount: '1/item',
+      actorTitle: `1 isolated agent per item (up to ${step.kind === 'map' ? (step.maxItems ?? 8) : 8})`,
+    }),
+    formatMeta: (step, surface) => {
+      if (surface === 'svg') return '1 per item · isolated';
+      const cap = step.kind === 'map' ? (step.maxItems ?? 8) : 8;
+      return `≤ ${cap} · isolated`;
+    },
+    create: (id, inputs) => ({
+      id,
+      kind: 'map',
+      name: 'Work each apart',
+      maxItems: 8,
+      task: 'Work exclusively on your individually assigned item without seeing other items or peer drafts.',
+      inputs,
+      outputLabel: 'Item outputs',
+    }),
     recipes: [
       {
         id: 'review-each',
@@ -411,6 +541,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     role: 'develop',
     name: 'Work together',
     principle: 'Convergent team refinement',
+    retryBehavior: 'revise',
     railHelp: 'Draft apart · peer rounds',
     shortHelp: 'A team drafts blind in Round 1, then critiques and refines across rounds',
     useWhen:
@@ -419,7 +550,36 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     icon: 'team',
     taskLabel: 'What should the team develop together?',
     traits: ['task', 'members', 'rounds', 'roles', 'inputs', 'capabilities'],
-    create: (id, inputs) => createStep('team', id, inputs),
+    actorMeta: (step) => {
+      const members = step.kind === 'team' ? step.members : 3;
+      const rounds = step.kind === 'team' ? step.rounds : 2;
+      return {
+        actorKind: 'agent',
+        actorCount: String(members),
+        actorTitle: `${members} teammates across ${rounds} rounds`,
+      };
+    },
+    formatMeta: (step, surface) => {
+      if (step.kind !== 'team') return 'blind R1 → R2';
+      if (surface === 'svg') {
+        return step.roles?.length
+          ? `${step.members} roles · blind R1 → R${step.rounds}`
+          : `${step.members} agents · blind R1 → R${step.rounds}`;
+      }
+      return step.roles?.length
+        ? `${step.roles.length} roles · blind R1 → R${step.rounds}`
+        : `blind R1 → R${step.rounds}`;
+    },
+    create: (id, inputs) => ({
+      id,
+      kind: 'team',
+      name: 'Work together',
+      members: 3,
+      rounds: 2,
+      task: 'Work together across rounds to refine and stress-test a shared solution, keeping unresolved objections visible.',
+      inputs,
+      outputLabel: 'Team result',
+    }),
     recipes: [
       {
         id: 'refine',
@@ -485,6 +645,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     role: 'converge',
     name: 'Choose',
     principle: 'Commit & prune context',
+    retryBehavior: 'revise',
     railHelp: 'Pick top 1–5 · drop rest',
     shortHelp:
       'One agent selects the winner (or top 2–5) and drops unselected options before later steps',
@@ -494,7 +655,27 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     icon: 'choose',
     taskLabel: 'How should the choice be made?',
     traits: ['task', 'keepCount', 'chooseHint', 'inputs', 'capabilities'],
-    create: (id, inputs) => createStep('choose', id, inputs),
+    actorMeta: () => ({
+      actorKind: 'agent',
+      actorCount: '1',
+      actorTitle: '1 fresh selector agent',
+    }),
+    formatMeta: (step, surface) => {
+      const keep = step.kind === 'choose' ? (step.keepCount ?? 1) : 1;
+      if (surface === 'svg') {
+        return keep > 1 ? `Passes top ${keep} only` : 'Passes winner only';
+      }
+      return keep > 1 ? `top ${keep} only` : 'winner only';
+    },
+    create: (id, inputs) => ({
+      id,
+      kind: 'choose',
+      name: 'Choose',
+      keepCount: 1,
+      task: 'Select the strongest option against the goal, develop it into a concrete brief, and drop all unselected options.',
+      inputs,
+      outputLabel: 'Chosen brief',
+    }),
     recipes: [
       {
         id: 'pick-one',
@@ -532,6 +713,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     role: 'converge',
     name: 'Combine',
     principle: 'Preserve disagreements',
+    retryBehavior: 'revise',
     railHelp: 'Merge all · keep tensions',
     shortHelp: 'One fresh agent merges all upstream outputs while keeping disagreements visible',
     useWhen:
@@ -540,6 +722,9 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     icon: 'synthesize',
     taskLabel: 'How should this agent combine the upstream outputs?',
     traits: ['task', 'combineHint', 'inputs', 'capabilities'],
+    actorMeta: () => SINGLE_FRESH_AGENT,
+    formatMeta: (_step, surface) =>
+      surface === 'svg' ? 'Merges all · keeps tensions' : 'keeps disagreements',
     create: (id, inputs) => ({
       id,
       kind: 'single',
@@ -590,6 +775,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     role: 'converge',
     name: 'Ask me',
     principle: 'Human checkpoint',
+    retryBehavior: 'revise',
     railHelp: 'Pauses chat · waits for you',
     shortHelp: 'Pauses the conversation in the main session and waits for your reply',
     useWhen: 'Use when you want the run to pause and let you choose or approve before continuing.',
@@ -597,7 +783,20 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     icon: 'human',
     taskLabel: 'What should the user choose or approve?',
     traits: ['task', 'inputs'],
-    create: (id, inputs) => createStep('human', id, inputs),
+    actorMeta: () => ({
+      actorKind: 'human',
+      actorCount: 'You',
+      actorTitle: 'Human checkpoint (0 agents)',
+    }),
+    formatMeta: (_step, surface) => (surface === 'svg' ? 'Pauses for your reply' : 'pauses chat'),
+    create: (id, inputs) => ({
+      id,
+      kind: 'human',
+      name: 'Ask me',
+      task: 'Present the upstream options or draft concisely and ask the user how to proceed.',
+      inputs,
+      outputLabel: 'Your decision',
+    }),
     recipes: [
       {
         id: 'ask-human',
@@ -633,6 +832,8 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     role: 'verify',
     name: 'Outside check',
     principle: 'Independent oversight',
+    principleWithRetry: 'Outside check + bounded retry',
+    retryBehavior: 'revise',
     railHelp: 'Accept, reject, or retry',
     shortHelp: 'An uninvolved reviewer checks against criteria and accepts, stops, or loops back',
     useWhen:
@@ -642,7 +843,37 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     taskLabel: 'Custom review procedure (optional)',
     criterionLabel: 'What must be true to accept?',
     traits: ['criterion', 'retry', 'taskAdvanced', 'evaluators', 'inputs', 'capabilities'],
-    create: (id, inputs) => createStep('check', id, inputs),
+    actorMeta: checkActorMeta,
+    formatMeta: (step, surface) => {
+      if (step.kind !== 'check') return 'Uninvolved reviewer';
+      const n = step.evaluators ?? 1;
+      const retries = step.retry?.maxRetries;
+      const retryWord = retries === 1 ? 'retry' : 'retries';
+      if (surface === 'svg') {
+        if (n > 1) {
+          return retries
+            ? `${n} uninvolved · max ${retries} ${retryWord}`
+            : `${n} uninvolved reviewers`;
+        }
+        return retries ? `Uninvolved · max ${retries} ${retryWord}` : 'Uninvolved reviewer';
+      }
+      const retryPhrase = retries ? `max ${retries} ${retryWord}` : '';
+      return n > 1
+        ? retryPhrase
+          ? `${n} judges · ${retryPhrase}`
+          : `${n} judges · uninvolved`
+        : retryPhrase || 'uninvolved';
+    },
+    create: (id, inputs) => ({
+      id,
+      kind: 'check',
+      name: 'Outside check',
+      strategy: 'criteria',
+      criterion: 'Accept only if every claim is grounded, accurate, and satisfies the user’s goal.',
+      evaluators: 1,
+      inputs,
+      outputLabel: 'Verified result',
+    }),
     recipes: [
       {
         id: 'ground-source',
@@ -710,6 +941,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     role: 'verify',
     name: 'Test a counterexample',
     principle: 'Counterfactual verification',
+    retryBehavior: 'revise',
     railHelp: 'Falsify · reject or retry',
     shortHelp: 'An uninvolved reviewer builds flipped probes and accepts, stops, or loops back',
     useWhen:
@@ -719,6 +951,27 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     taskLabel: 'Custom probe procedure (optional)',
     criterionLabel: 'What must survive the counterexamples?',
     traits: ['criterion', 'retry', 'taskAdvanced', 'evaluators', 'inputs', 'capabilities'],
+    actorMeta: checkActorMeta,
+    formatMeta: (step, surface) => {
+      if (step.kind !== 'check') return 'Counterfactual check';
+      const n = step.evaluators ?? 1;
+      const retries = step.retry?.maxRetries;
+      const retryWord = retries === 1 ? 'retry' : 'retries';
+      if (surface === 'svg') {
+        if (n > 1) {
+          return retries
+            ? `Counterfactual (${n}) · ${retries} ${retryWord}`
+            : `Counterfactual · ${n} judges`;
+        }
+        return retries ? `Counterfactual · max ${retries} ${retryWord}` : 'Counterfactual check';
+      }
+      const retryPhrase = retries ? `max ${retries} ${retryWord}` : '';
+      return n > 1
+        ? retryPhrase
+          ? `${n} judges · ${retryPhrase}`
+          : `${n} judges · flipped probes`
+        : retryPhrase || 'flipped probes';
+    },
     create: (id, inputs) => ({
       id,
       kind: 'check',
@@ -894,14 +1147,60 @@ export function createComponentStep(
   return COMPONENT_REGISTRY[componentId].create(id, inputs);
 }
 
+/** Derives the workflow's AMS principle list directly from `COMPONENT_REGISTRY` (zero drift). */
+export function systemPrinciples(system: AgentSystem): string[] {
+  const seen = new Set<string>();
+  for (const step of system.steps) {
+    const comp = resolveComponent(step);
+    const principle =
+      step.kind === 'check' && step.retry && comp.principleWithRetry
+        ? comp.principleWithRetry
+        : comp.principle;
+    seen.add(principle);
+  }
+  return [...seen];
+}
+
+/**
+ * True when a retry targeting `step` should explore genuinely new directions ("Explore again" /
+ * "Ruled-out approaches") rather than revising a fixed output ("Send back" / "Revision
+ * objections"). Excludes role-assigned `Work apart` steps so specialist reviewers are never
+ * told to abandon their fixed roles.
+ */
+export function isExploratoryRetryTarget(step: WorkflowStep): boolean {
+  const comp = resolveComponent(step);
+  if (comp.retryBehavior !== 'explore') return false;
+  if (step.kind === 'parallel' && (step.roles?.length ?? 0) > 0) return false;
+  return true;
+}
+
+/** Canonical single-source badge formatter for exported SVGs and compact cards. */
+export function formatMeta(step: WorkflowStep, surface: MetaSurface = 'svg'): string {
+  return resolveComponent(step).formatMeta(step, surface);
+}
+
+/** Structured organizational mechanism metadata for the left Pattern pane of a step card. */
+export function stepPatternSummary(step: WorkflowStep): StepPatternMeta {
+  const comp = resolveComponent(step);
+  return {
+    ...comp.actorMeta(step),
+    config: comp.formatMeta(step, 'card'),
+  };
+}
+
 /**
  * Artifact-driven next-step suggestions for the canvas `+` insert menu, drawn strictly from
- * Registry components based on what the preceding step actually produces.
+ * Registry components based on what the preceding step actually produces (or multiple open sinks
+ * when appending after parallel branches).
  */
-export function suggestedRailItemsFor(afterStep?: WorkflowStep): RailItem[] {
-  if (!afterStep) return [];
+export function suggestedRailItemsFor(afterStep?: WorkflowStep, openSinkCount = 1): RailItem[] {
   const pick = (...ids: RailItemId[]) =>
     ids.map((id) => RAIL_ITEM_BY_ID.get(id)).filter((item): item is RailItem => Boolean(item));
+
+  if (openSinkCount >= 2) {
+    return pick('combine', 'choose', 'ask-me');
+  }
+  if (!afterStep) return [];
 
   switch (afterStep.kind) {
     case 'single':
@@ -956,10 +1255,13 @@ export function stepIconKind(step: WorkflowStep): ComponentIconKind {
   }
 }
 
-/** Wording-only fields that determine whether a step still has its blank placeholder copy. */
-function stepWording(step: WorkflowStep): string {
+/**
+ * Instruction-body fields only (intentionally excluding `step.name`) so renaming a fresh step
+ * or swapping a custom-named non-`check` step into `Outside check` can never bypass placeholder
+ * detection (`B6`).
+ */
+function stepBodyWording(step: WorkflowStep): string {
   return JSON.stringify([
-    step.name,
     step.task ?? '',
     step.instructionsOverride ?? '',
     step.kind === 'parallel' || step.kind === 'team' ? (step.roles ?? []) : [],
@@ -967,7 +1269,7 @@ function stepWording(step: WorkflowStep): string {
   ]);
 }
 
-/** Full recipe signature including numeric counts, split cap, list input, and capabilities. */
+/** Full recipe signature including name, body, numeric counts, split cap, list input, and capabilities. */
 function stepExactSignature(step: WorkflowStep): string {
   const modeAndCounts =
     step.kind === 'single'
@@ -1009,11 +1311,12 @@ function freshComponentStep(step: WorkflowStep): WorkflowStep {
 }
 
 /**
- * True when a step still carries the generic placeholder wording its component was created with
- * (even if numeric counts or cap toggles were changed). Drives `placeholderFindings`.
+ * True when a step's instruction body (`task`, `criterion`, `roles`, `instructionsOverride`)
+ * still carries the generic placeholder wording its component was created with—even if the
+ * step was renamed or numeric counts were changed (`B6`). Drives `placeholderFindings`.
  */
 export function hasDefaultWording(step: WorkflowStep): boolean {
-  return stepWording(step) === stepWording(freshComponentStep(step));
+  return stepBodyWording(step) === stepBodyWording(freshComponentStep(step));
 }
 
 /**
@@ -1028,19 +1331,31 @@ export function matchesRecipeExactly(step: WorkflowStep): string | undefined {
   return comp.recipes.find((candidate) => stepExactSignature(candidate.apply(fresh)) === sig)?.id;
 }
 
+function stepWordingWithName(step: WorkflowStep): string {
+  return JSON.stringify([step.name, stepBodyWording(step)]);
+}
+
+function hasUntouchedBodyWording(step: WorkflowStep): boolean {
+  if (hasDefaultWording(step)) return true;
+  const comp = resolveComponent(step);
+  const wording = stepBodyWording(step);
+  const fresh = freshComponentStep(step);
+  return comp.recipes.some((candidate) => stepBodyWording(candidate.apply(fresh)) === wording);
+}
+
 /**
- * Whether a step's wording is still its component's default or one of its recipes (`untouched`),
- * and whether it still matches a recipe verbatim (`recipeId`).
+ * Whether a step's wording and name are still its component's default or one of its recipes
+ * (`untouched`), and whether it still matches a recipe verbatim (`recipeId`).
  */
 export function stepExampleState(step: WorkflowStep): { untouched: boolean; recipeId?: string } {
   const exact = matchesRecipeExactly(step);
   if (exact) return { untouched: true, recipeId: exact };
-  if (hasDefaultWording(step)) return { untouched: true };
   const comp = resolveComponent(step);
-  const wording = stepWording(step);
+  const wording = stepWordingWithName(step);
   const fresh = freshComponentStep(step);
+  if (wording === stepWordingWithName(fresh)) return { untouched: true };
   const sameWordingAsRecipe = comp.recipes.some(
-    (candidate) => stepWording(candidate.apply(fresh)) === wording,
+    (candidate) => stepWordingWithName(candidate.apply(fresh)) === wording,
   );
   return { untouched: sameWordingAsRecipe };
 }
@@ -1062,22 +1377,28 @@ export function applyStepExample(
 
 /**
  * Intentional conversion from one component to another (`Advanced → Change step type`, the
- * Figma Swap Instance pattern). Keeps ID, inputs, custom wording/outputLabel, valid retry on
- * check-to-check swaps, and compatible roles/capabilities; resets untouched default/recipe copy
- * and strips invalid fields so converted steps never enter zombie states or fail validation.
+ * Figma Swap Instance pattern). Keeps ID, inputs, custom step name (checked independently of
+ * body wording), custom body/outputLabel, valid retry on check-to-check swaps, and compatible
+ * roles/capabilities; resets untouched default/recipe copy and strips invalid fields so
+ * converted steps never enter zombie states or fail validation.
  */
 export function convertStepToComponent(step: WorkflowStep, targetId: ComponentId): WorkflowStep {
   const current = resolveComponent(step);
   if (current.id === targetId) return step;
 
-  const { untouched } = stepExampleState(step);
+  const bodyUntouched = hasUntouchedBodyWording(step);
   const fresh = createComponentStep(targetId, step.id, step.inputs);
   const currentDefault = freshComponentStep(step);
 
-  const customName = !untouched && step.name.trim() ? step.name : fresh.name;
+  const knownDefaultNames = new Set<string>([
+    currentDefault.name,
+    ...(bodyUntouched ? current.recipes.map((r) => r.apply(currentDefault).name) : []),
+  ]);
+  const customName = step.name.trim() && !knownDefaultNames.has(step.name) ? step.name : fresh.name;
+
   const knownDefaultOutputs = new Set<string>([
     currentDefault.outputLabel ?? '',
-    ...current.recipes.map((r) => r.apply(currentDefault).outputLabel ?? ''),
+    ...(bodyUntouched ? current.recipes.map((r) => r.apply(currentDefault).outputLabel ?? '') : []),
   ]);
   const customOutputLabel =
     step.outputLabel?.trim() && !knownDefaultOutputs.has(step.outputLabel)
@@ -1085,14 +1406,14 @@ export function convertStepToComponent(step: WorkflowStep, targetId: ComponentId
       : fresh.outputLabel;
 
   const carriedCapabilities =
-    !untouched && step.kind !== 'human' && fresh.kind !== 'human' && step.capabilities?.length
+    !bodyUntouched && step.kind !== 'human' && fresh.kind !== 'human' && step.capabilities?.length
       ? targetId === 'work-alone'
         ? step.capabilities
         : step.capabilities.filter((cap) => cap !== 'image-generation')
       : [];
 
   const preservedAgentFields =
-    !untouched && step.kind !== 'human' && fresh.kind !== 'human'
+    !bodyUntouched && step.kind !== 'human' && fresh.kind !== 'human'
       ? {
           ...(carriedCapabilities.length ? { capabilities: carriedCapabilities } : {}),
           ...(targetId === 'work-alone' && step.executionContext
@@ -1113,7 +1434,9 @@ export function convertStepToComponent(step: WorkflowStep, targetId: ComponentId
       ...preservedOverride,
       name: customName,
       outputLabel: customOutputLabel,
-      ...(isCheckSwap && !untouched && step.criterion.trim() ? { criterion: step.criterion } : {}),
+      ...(isCheckSwap && !bodyUntouched && step.criterion.trim()
+        ? { criterion: step.criterion }
+        : {}),
       ...(isCheckSwap && step.task?.trim() ? { task: step.task } : {}),
       ...(isCheckSwap && step.evaluators !== undefined ? { evaluators: step.evaluators } : {}),
       ...(isCheckSwap && step.retry ? { retry: step.retry } : {}),
@@ -1121,7 +1444,7 @@ export function convertStepToComponent(step: WorkflowStep, targetId: ComponentId
   }
 
   const preservedTask =
-    !untouched && step.kind !== 'check' && step.task.trim() ? step.task : fresh.task;
+    !bodyUntouched && step.kind !== 'check' && step.task.trim() ? step.task : fresh.task;
 
   if (fresh.kind === 'parallel') {
     const carriedRoles =

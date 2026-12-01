@@ -1,12 +1,10 @@
 import {
   isMainSessionStep,
-  orderedSteps,
-  reaches,
-  resolveMapListInput,
   type AgentSystem,
   type Capability,
   type WorkflowStep,
 } from './schema.ts';
+import { analyzeGraph, resolveMapListInput } from './graph.ts';
 import { hasDefaultWording } from './components.ts';
 
 export type PlatformId =
@@ -215,17 +213,15 @@ function stepPeakConcurrency(step: WorkflowStep, system?: AgentSystem): number {
 }
 
 export function estimateCalls(system: AgentSystem): CallEstimate {
-  const ordered = orderedSteps(system);
-  const baseCalls = ordered.reduce((sum, step) => sum + stepCalls(step, system), 0);
-  const maxBaseCalls = ordered.reduce((sum, step) => sum + stepMaxCalls(step, system), 0);
+  const graph = analyzeGraph(system);
+  const baseCalls = graph.ordered.reduce((sum, step) => sum + stepCalls(step, system), 0);
+  const maxBaseCalls = graph.ordered.reduce((sum, step) => sum + stepMaxCalls(step, system), 0);
   let extra = 0;
-  for (const step of ordered) {
+  for (const step of graph.ordered) {
     if (step.kind === 'check' && step.retry) {
-      const targetId = step.retry.targetStepId;
-      if (reaches(system, targetId, step.id)) {
-        const loopCost = ordered
-          .filter((s) => reaches(system, targetId, s.id) && reaches(system, s.id, step.id))
-          .reduce((sum, s) => sum + stepMaxCalls(s, system), 0);
+      const subgraph = graph.retrySubgraph(step.id);
+      if (subgraph.length > 0) {
+        const loopCost = subgraph.reduce((sum, s) => sum + stepMaxCalls(s, system), 0);
         extra += loopCost * step.retry.maxRetries;
       }
     }
@@ -241,6 +237,7 @@ export function estimateCalls(system: AgentSystem): CallEstimate {
 export function assessPlatform(system: AgentSystem, platformId: PlatformId): PlatformFinding[] {
   const profile = PLATFORMS[platformId];
   const findings: PlatformFinding[] = [];
+  const graph = analyzeGraph(system);
   const calls = estimateCalls(system);
 
   for (const step of system.steps) {
@@ -368,25 +365,12 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
   }
 
   if (profile.supportsSubagents) {
-    const ordered = orderedSteps(system);
-    const rankOf = new Map<string, number>();
-    const byRank = new Map<number, WorkflowStep[]>();
-    for (const step of ordered) {
-      const parents = step.inputs
-        .filter((ref) => !ref.startsWith('$input:'))
-        .map((id) => rankOf.get(id) ?? 0);
-      const rank = parents.length ? Math.max(...parents) + 1 : 0;
-      rankOf.set(step.id, rank);
-      const group = byRank.get(rank) ?? [];
-      group.push(step);
-      byRank.set(rank, group);
-    }
-    for (const group of byRank.values()) {
-      const concurrent = group.filter((s) => stepPeakConcurrency(s, system) > 0);
+    for (const wave of graph.waves) {
+      const concurrent = wave.filter((s) => stepPeakConcurrency(s, system) > 0);
       if (concurrent.length <= 1) continue;
       const waveConcurrent = concurrent.reduce((sum, s) => sum + stepPeakConcurrency(s, system), 0);
       if (waveConcurrent > profile.batchCap) {
-        const nums = concurrent.map((s) => `Step ${ordered.indexOf(s) + 1}`).join(', ');
+        const nums = concurrent.map((s) => `Step ${graph.numberOf[s.id]}`).join(', ');
         findings.push({
           platformId,
           stepId: 'system',
@@ -428,15 +412,15 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
 export const PLACEHOLDER_WORDING = 'placeholder-wording';
 
 /**
- * One warning for each step whose wording is still what its component starts with: nobody has
- * said what the step should do, and no recipe was chosen for it.
+ * One warning for each step whose instruction body is still what its component starts with:
+ * nobody has said what the step should do, and no recipe was chosen for it.
  */
 export function placeholderFindings(
   system: AgentSystem,
   platformId: PlatformId,
 ): PlatformFinding[] {
-  return orderedSteps(system)
-    .filter((step) => hasDefaultWording(step))
+  return analyzeGraph(system)
+    .ordered.filter((step) => hasDefaultWording(step))
     .map((step) => ({
       platformId,
       stepId: step.id,

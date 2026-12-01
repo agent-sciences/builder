@@ -101,7 +101,7 @@ function fillEmptyNames(system: Record<string, unknown>): void {
   const fill = (target: unknown, key: string) => {
     if (target && typeof target === 'object') {
       const rec = target as Record<string, unknown>;
-      if (rec[key] === '') rec[key] = 'x';
+      if (typeof rec[key] === 'string' && !rec[key].trim()) rec[key] = 'x';
     }
   };
   fill(system, 'name');

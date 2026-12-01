@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
-import { hasExampleRun, validateSystem, type AgentSystem } from '../core/schema.ts';
+import { hasExampleRun, type AgentSystem } from '../core/schema.ts';
+import { analyzeGraph } from '../core/graph.ts';
 import {
   PLATFORM_ORDER,
   PLATFORMS,
-  assessForAuthor,
   recommendPlatforms,
-  type PlatformFinding,
   type PlatformId,
 } from '../core/platforms.ts';
+import type { Diagnostic, DiagnosticsResult } from '../core/diagnostics.ts';
 import { compileCompletePrompt, compileShortPrompt, type InputValues } from '../core/compile.ts';
 import { buildWorkflowPromptUrl, type PromptUrlStyle } from '../core/github.ts';
 import { Dialog } from './Dialog.tsx';
@@ -47,23 +47,25 @@ type WarningGroup = { steps: string[]; text: string };
  * One line per kind of warning, naming the steps it applies to, in the same plain wording the
  * step cards use. Warnings about the whole workflow keep their full sentence.
  */
-function groupWarnings(system: AgentSystem, warnings: PlatformFinding[]): WarningGroup[] {
+function groupWarnings(system: AgentSystem, warnings: Diagnostic[]): WarningGroup[] {
   const groups: WarningGroup[] = [];
   const byText = new Map<string, WarningGroup>();
-  for (const finding of warnings) {
-    const step = system.steps.find((s) => s.id === finding.stepId);
+  for (const diag of warnings) {
+    const stepId = diag.scope.kind === 'step' ? diag.scope.stepId : undefined;
+    const step = stepId ? system.steps.find((s) => s.id === stepId) : undefined;
     if (!step) {
-      groups.push({ steps: [], text: finding.message });
+      groups.push({ steps: [], text: diag.message });
       continue;
     }
-    let group = byText.get(finding.short);
+    let group = byText.get(diag.short);
     if (!group) {
-      const text = /[.!?]$/.test(finding.short) ? finding.short : `${finding.short}.`;
+      const text = /[.!?]$/.test(diag.short) ? diag.short : `${diag.short}.`;
       group = { steps: [], text };
-      byText.set(finding.short, group);
+      byText.set(diag.short, group);
       groups.push(group);
     }
-    if (!group.steps.includes(step.name)) group.steps.push(step.name);
+    const label = step.name.trim() || step.id;
+    if (!group.steps.includes(label)) group.steps.push(label);
   }
   return groups;
 }
@@ -77,6 +79,7 @@ type Variant = 'short' | 'full';
 export function RunDialog({
   system,
   platform,
+  diagnostics,
   onPlatformChange,
   values,
   onChangeValues,
@@ -85,10 +88,15 @@ export function RunDialog({
   sourceLabel,
   onShowExample,
   onSwitchStarter,
+  onSelectStep,
+  onSelectInputs,
+  onSelectOutput,
+  onShowDetails,
   onClose,
 }: {
   system: AgentSystem;
   platform: PlatformId;
+  diagnostics: DiagnosticsResult;
   onPlatformChange: (next: PlatformId) => void;
   values: InputValues;
   onChangeValues: (next: InputValues) => void;
@@ -102,6 +110,14 @@ export function RunDialog({
   onShowExample?: () => void;
   /** Switches to a fast practical starter (e.g. from The prover's fast-trial nudge). */
   onSwitchStarter?: (starterId: string) => void;
+  /** Closes the dialog and jumps directly to a step with a validation error. */
+  onSelectStep?: (stepId: string) => void;
+  /** Closes the dialog and opens the Workflow inputs panel. */
+  onSelectInputs?: () => void;
+  /** Closes the dialog and opens the Workflow output panel. */
+  onSelectOutput?: () => void;
+  /** Closes the dialog and opens the Workflow details panel. */
+  onShowDetails?: () => void;
   onClose: () => void;
 }) {
   const [choice, setChoice] = useState<Variant | undefined>();
@@ -113,27 +129,24 @@ export function RunDialog({
     () => typeof window !== 'undefined' && window.matchMedia('(min-width: 761px)').matches,
   );
 
-  const issues = useMemo(() => validateSystem(system), [system]);
-  const findings = useMemo(() => assessForAuthor(system, platform), [system, platform]);
-  const blockers = findings.filter((f) => f.severity === 'hard');
-  const warningGroups = groupWarnings(
-    system,
-    findings.filter((f) => f.severity === 'warning'),
-  );
+  const graph = useMemo(() => analyzeGraph(system), [system]);
+  const validationErrors = diagnostics.validationErrors;
+  const platformBlockers = diagnostics.errors.filter((d) => d.source === 'platform');
+  const warningGroups = groupWarnings(system, diagnostics.warnings);
   const recommended = useMemo(() => recommendPlatforms(system), [system]);
   const profile = PLATFORMS[platform];
   const destination = DESTINATIONS[platform];
   const name = system.name || 'Untitled workflow';
 
   const fullPrompt = useMemo(
-    () => (issues.length ? '' : compileCompletePrompt(system, platform, values)),
-    [system, platform, values, issues.length],
+    () => (validationErrors.length ? '' : compileCompletePrompt(system, platform, values)),
+    [system, platform, values, validationErrors.length],
   );
   const shortPrompt = useMemo(() => {
-    if (!hosted || issues.length) return undefined;
+    if (!hosted || validationErrors.length) return undefined;
     const { promptUrl } = buildWorkflowPromptUrl(hosted.repo, hosted.ref, hosted.subdir, urlStyle);
     return compileShortPrompt(system, promptUrl, values);
-  }, [hosted, issues.length, urlStyle, system, values]);
+  }, [hosted, validationErrors.length, urlStyle, system, values]);
 
   const fitsInline = (nextValues: InputValues) =>
     system.inputs.every((input) => {
@@ -147,7 +160,7 @@ export function RunDialog({
   const defaultVariant: Variant = shortPrompt && runsInChat && inputsFitInline ? 'short' : 'full';
   const variant: Variant = shortPrompt ? (choice ?? defaultVariant) : 'full';
   const prompt = variant === 'short' ? (shortPrompt ?? '') : fullPrompt;
-  const canCopy = Boolean(prompt) && blockers.length === 0;
+  const canCopy = Boolean(prompt) && validationErrors.length === 0 && platformBlockers.length === 0;
 
   const hasExplicitLong = system.inputs.some((input) => {
     const explicit = Object.prototype.hasOwnProperty.call(values, input.id)
@@ -171,7 +184,7 @@ export function RunDialog({
     } else {
       what = 'Copies the full prompt.';
     }
-  } else if (editedFromHosted && !issues.length) {
+  } else if (editedFromHosted && !validationErrors.length) {
     what =
       'Copies the full prompt. Your edits are not on GitHub, so the 3-line prompt is not offered.';
   }
@@ -179,7 +192,7 @@ export function RunDialog({
   const shortLabel = hasExplicitLong ? 'GitHub-link prompt' : '3-line prompt';
 
   const copy = async (text: string) => {
-    if (!text || blockers.length > 0) return;
+    if (!text || validationErrors.length > 0 || platformBlockers.length > 0) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopied('ok');
@@ -307,15 +320,83 @@ export function RunDialog({
         </select>
       </label>
 
-      {issues.length > 0 ? (
+      {validationErrors.length > 0 ? (
         <div className="finding-banner sev-hard" role="alert">
-          This workflow has {plural(issues.length, 'problem')} to fix before it can run:{' '}
-          {issues.map((issue) => issue.message).join(' ')}
+          <p>
+            <strong>
+              Fix {plural(validationErrors.length, 'problem')} before running this workflow:
+            </strong>
+          </p>
+          <ul>
+            {validationErrors.map((err, index) => (
+              <li key={`${err.code}-${index}`}>
+                {err.message}{' '}
+                {err.scope.kind === 'step' &&
+                  onSelectStep &&
+                  (() => {
+                    const stepId = err.scope.stepId;
+                    const stepName = graph.stepById.get(stepId)?.name.trim();
+                    return (
+                      <button
+                        type="button"
+                        className="link-btn field-inline-link"
+                        onClick={() => {
+                          onClose();
+                          onSelectStep(stepId);
+                        }}
+                      >
+                        {stepName ? `Fix in ${stepName}` : 'Fix this step'}
+                      </button>
+                    );
+                  })()}
+                {err.scope.kind === 'input' && onSelectInputs && (
+                  <button
+                    type="button"
+                    className="link-btn field-inline-link"
+                    onClick={() => {
+                      onClose();
+                      onSelectInputs();
+                    }}
+                  >
+                    Fix in Inputs
+                  </button>
+                )}
+                {err.scope.kind === 'system' &&
+                  (err.code === 'blank-output-name' || err.code === 'unknown-output-step') &&
+                  onSelectOutput && (
+                    <button
+                      type="button"
+                      className="link-btn field-inline-link"
+                      onClick={() => {
+                        onClose();
+                        onSelectOutput();
+                      }}
+                    >
+                      Fix in Output
+                    </button>
+                  )}
+                {err.scope.kind === 'system' &&
+                  err.code === 'blank-workflow-name' &&
+                  onShowDetails && (
+                    <button
+                      type="button"
+                      className="link-btn field-inline-link"
+                      onClick={() => {
+                        onClose();
+                        onShowDetails();
+                      }}
+                    >
+                      Fix in Details
+                    </button>
+                  )}
+              </li>
+            ))}
+          </ul>
         </div>
-      ) : blockers.length > 0 ? (
+      ) : platformBlockers.length > 0 ? (
         <div className="finding-banner sev-hard" role="alert">
           <strong>Won’t run on {profile.shortName}.</strong>{' '}
-          {blockers.map((f) => f.message).join(' ')}
+          {platformBlockers.map((f) => f.message).join(' ')}
           {recommended.best.length > 0 && (
             <div className="chip-row">
               {recommended.best.map((alt) => (
@@ -364,7 +445,7 @@ export function RunDialog({
         )}
       </div>
 
-      {what && blockers.length === 0 && (
+      {what && validationErrors.length === 0 && platformBlockers.length === 0 && (
         <p className="run-what">
           {what}{' '}
           {shortPrompt && (

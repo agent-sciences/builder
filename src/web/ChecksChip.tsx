@@ -1,17 +1,19 @@
 import { useEffect, useRef } from 'react';
-import type { AgentSystem, ValidationIssue } from '../core/schema.ts';
+import type { AgentSystem } from '../core/schema.ts';
+import { analyzeGraph } from '../core/graph.ts';
 import {
   PLACEHOLDER_WORDING,
   PLATFORM_ORDER,
   PLATFORMS,
-  type CallEstimate,
-  type PlatformFinding,
   type PlatformId,
 } from '../core/platforms.ts';
+import type {
+  AlsoPlatformDiagnostics,
+  Diagnostic,
+  DiagnosticsResult,
+} from '../core/diagnostics.ts';
 import { BlockedIcon, CheckIcon, ChevronDownIcon, CloseIcon, WarningIcon } from './icons.tsx';
 import { agentRunsExplanation, agentRunsLabel, plural } from './text.ts';
-
-export type PlatformCheck = { platformId: PlatformId; findings: PlatformFinding[] };
 
 export type ChecksSeverity = 'idle' | 'hard' | 'warning' | 'ok';
 
@@ -20,15 +22,15 @@ export type AlsoNote = { severity: 'hard' | 'warning'; text: string };
 
 export type ChecksState = { severity: ChecksSeverity; text: string; also?: AlsoNote };
 
-const isProblem = (finding: PlatformFinding) => finding.severity !== 'info';
+const isProblem = (d: Diagnostic) => d.severity !== 'info';
 
 /**
  * One short phrase for the problems on the other platforms an author checks, so they are in
  * view without opening the panel. Undefined when those platforms are clean.
  */
-export function alsoChecksNote(also: PlatformCheck[]): AlsoNote | undefined {
+export function alsoChecksNote(also: AlsoPlatformDiagnostics[]): AlsoNote | undefined {
   const failing = also
-    .map((check) => ({ check, problems: check.findings.filter(isProblem) }))
+    .map((check) => ({ check, problems: check.diagnostics.filter(isProblem) }))
     .filter((entry) => entry.problems.length > 0);
   if (failing.length === 0) return undefined;
   const total = failing.reduce((sum, entry) => sum + entry.problems.length, 0);
@@ -37,7 +39,7 @@ export function alsoChecksNote(also: PlatformCheck[]): AlsoNote | undefined {
       ? PLATFORMS[failing[0].check.platformId].shortName
       : `${failing.length} other platforms`;
   return {
-    severity: failing.some((entry) => entry.problems.some((f) => f.severity === 'hard'))
+    severity: failing.some((entry) => entry.problems.some((d) => d.severity === 'error'))
       ? 'hard'
       : 'warning',
     text: `${plural(total, 'problem')} on ${where}`,
@@ -50,32 +52,28 @@ export function alsoChecksNote(also: PlatformCheck[]): AlsoNote | undefined {
  * the other platforms an author checks ride along as a second phrase and never change the
  * first: the chip still answers "will it run where I said I would run it?".
  */
-export function checksState(
-  system: AgentSystem,
-  platform: PlatformId,
-  findings: PlatformFinding[],
-  issues: ValidationIssue[],
-  also: PlatformCheck[] = [],
-): ChecksState {
-  const name = PLATFORMS[platform].shortName;
+export function checksState(system: AgentSystem, diagnostics: DiagnosticsResult): ChecksState {
+  const name = PLATFORMS[diagnostics.primaryPlatform].shortName;
   // Not "Add a step": on a chip with a caret that reads as a menu of steps to add.
   if (system.steps.length === 0) return { severity: 'idle', text: 'Not ready' };
-  if (issues.length > 0) {
-    return { severity: 'hard', text: `${plural(issues.length, 'problem')} to fix` };
+  if (diagnostics.validationErrors.length > 0) {
+    return {
+      severity: 'hard',
+      text: `${plural(diagnostics.validationErrors.length, 'problem')} to fix`,
+    };
   }
-  const note = alsoChecksNote(also);
-  if (findings.some((f) => f.severity === 'hard')) {
+  const note = alsoChecksNote(diagnostics.also);
+  if (diagnostics.errors.length > 0) {
     return { severity: 'hard', text: `Won’t run on ${name}`, also: note };
   }
-  const warnings = findings.filter((f) => f.severity === 'warning');
-  if (warnings.length > 0) {
+  if (diagnostics.warnings.length > 0) {
     // When every warning is a step still to be written, the chip says that, since it is the
     // author's to fix here and not a property of the platform.
-    const unwritten = warnings.filter((f) => f.code === PLACEHOLDER_WORDING).length;
+    const unwritten = diagnostics.warnings.filter((d) => d.code === PLACEHOLDER_WORDING).length;
     const text =
-      unwritten === warnings.length
+      unwritten === diagnostics.warnings.length
         ? `${plural(unwritten, 'step')} ${unwritten === 1 ? 'needs' : 'need'} wording`
-        : plural(warnings.length, 'warning');
+        : plural(diagnostics.warnings.length, 'warning');
     return { severity: 'warning', text: `${text} · ${name}`, also: note };
   }
   return { severity: 'ok', text: `Ready · ${name}`, also: note };
@@ -85,13 +83,15 @@ export function checksState(
  * One line for a step's card about the other platforms an author checks: where the step
  * will not run, or failing that where it draws a warning. The panel has the reasons.
  */
-export function alsoStepNote(findings: PlatformFinding[]): AlsoNote | undefined {
-  const names = (severity: 'hard' | 'warning') => [
+export function alsoStepNote(diagnostics: Diagnostic[]): AlsoNote | undefined {
+  const names = (severity: 'error' | 'warning') => [
     ...new Set(
-      findings.filter((f) => f.severity === severity).map((f) => PLATFORMS[f.platformId].shortName),
+      diagnostics
+        .filter((d) => d.severity === severity && d.platformId)
+        .map((d) => PLATFORMS[d.platformId!].shortName),
     ),
   ];
-  const blocked = names('hard');
+  const blocked = names('error');
   if (blocked.length > 0) return { severity: 'hard', text: `Won’t run on ${listOf(blocked)}` };
   const warned = names('warning');
   if (warned.length > 0) return { severity: 'warning', text: `Warning on ${listOf(warned)}` };
@@ -110,29 +110,90 @@ export function ChecksIcon({ severity }: { severity: ChecksSeverity }) {
   return null;
 }
 
-function FindingList({
+function warnItemClass(severity: Diagnostic['severity']): string {
+  if (severity === 'error') return 'warn-item sev-hard';
+  if (severity === 'warning') return 'warn-item sev-warning';
+  return 'warn-item sev-info';
+}
+
+function DiagnosticList({
   system,
-  findings,
+  diagnostics,
   onSelectStep,
+  onSelectInputs,
+  onSelectOutput,
+  onShowDetails,
 }: {
   system: AgentSystem;
-  findings: PlatformFinding[];
+  diagnostics: Diagnostic[];
   onSelectStep: (id: string) => void;
+  onSelectInputs?: () => void;
+  onSelectOutput?: () => void;
+  onShowDetails?: () => void;
 }) {
+  const graph = analyzeGraph(system);
+
   return (
     <ul className="warn-list">
-      {findings.map((finding, index) => {
-        const step = system.steps.find((s) => s.id === finding.stepId);
+      {diagnostics.map((d, index) => {
+        if (d.scope.kind === 'step') {
+          const stepId = d.scope.stepId;
+          const step = graph.stepById.get(stepId);
+          const num = graph.numberOf[stepId];
+          return (
+            <li key={`${d.code}-${stepId}-${index}`} className={warnItemClass(d.severity)}>
+              {step ? (
+                <button type="button" className="link-btn" onClick={() => onSelectStep(step.id)}>
+                  {step.name.trim() || `Step ${num}`}
+                </button>
+              ) : (
+                <span className="warn-scope">
+                  {d.source === 'validation' ? 'Fix before running' : 'Whole workflow'}
+                </span>
+              )}
+              <span>{d.message}</span>
+            </li>
+          );
+        }
+
+        if (d.scope.kind === 'input') {
+          const inputId = d.scope.inputId;
+          const inp = system.inputs.find((i) => i.id === inputId);
+          return (
+            <li key={`${d.code}-${inputId}-${index}`} className={warnItemClass(d.severity)}>
+              {onSelectInputs ? (
+                <button type="button" className="link-btn" onClick={onSelectInputs}>
+                  {inp?.name.trim() || 'Workflow input'}
+                </button>
+              ) : (
+                <span className="warn-scope">Workflow input</span>
+              )}
+              <span>{d.message}</span>
+            </li>
+          );
+        }
+
+        const systemAction =
+          d.code === 'blank-output-name' || d.code === 'unknown-output-step'
+            ? onSelectOutput
+            : d.code === 'blank-workflow-name'
+              ? onShowDetails
+              : undefined;
+
         return (
-          <li key={index} className={`warn-item sev-${finding.severity}`}>
-            {step ? (
-              <button type="button" className="link-btn" onClick={() => onSelectStep(step.id)}>
-                {step.name}
+          <li key={`${d.code}-system-${index}`} className={warnItemClass(d.severity)}>
+            {systemAction ? (
+              <button type="button" className="link-btn" onClick={systemAction}>
+                {d.code === 'blank-output-name' || d.code === 'unknown-output-step'
+                  ? 'Workflow output'
+                  : 'Workflow details'}
               </button>
             ) : (
-              <span className="warn-scope">Whole workflow</span>
+              <span className="warn-scope">
+                {d.source === 'validation' ? 'Fix before running' : 'Whole workflow'}
+              </span>
             )}
-            <span>{finding.message}</span>
+            <span>{d.message}</span>
           </li>
         );
       })}
@@ -141,44 +202,48 @@ function FindingList({
 }
 
 /**
- * The one platform control. The chip in the top bar states whether the workflow is ready on
- * the chosen platform; its panel holds the choice, what is wrong (each entry links to its
- * step), other platforms to check before sharing, and the estimate of agent runs.
+ * The one platform & diagnostics control. The chip in the top bar states whether the workflow is
+ * ready on the chosen platform; its panel holds the platform choice, every validation/author/
+ * platform diagnostic (with clickable jump links to the relevant step or input), other platforms
+ * to check before sharing, and the estimate of agent runs.
  */
 export function ChecksChip({
   system,
   platform,
   onPlatformChange,
   state,
-  findings,
-  issues,
+  diagnostics,
   alsoCheck,
   onAlsoCheckChange,
-  also,
-  calls,
   open,
   onOpenChange,
   onSelectStep,
+  onSelectInputs,
+  onSelectOutput,
+  onShowDetails,
 }: {
   system: AgentSystem;
   platform: PlatformId;
   onPlatformChange: (next: PlatformId) => void;
   state: ChecksState;
-  findings: PlatformFinding[];
-  issues: ValidationIssue[];
+  diagnostics: DiagnosticsResult;
   /** Other platforms the author asked to check. */
   alsoCheck: PlatformId[];
   onAlsoCheckChange: (next: PlatformId[]) => void;
-  also: PlatformCheck[];
-  calls: CallEstimate;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelectStep: (id: string) => void;
+  onSelectInputs?: () => void;
+  onSelectOutput?: () => void;
+  onShowDetails?: () => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const chipRef = useRef<HTMLButtonElement>(null);
-  const problems = findings.filter(isProblem);
-  const notes = findings.filter((f) => !isProblem(f));
+  const validationErrors = diagnostics.validationErrors;
+  const nonValidationProblems = diagnostics.primary.filter(
+    (d) => d.source !== 'validation' && isProblem(d),
+  );
+  const notes = diagnostics.infos;
   const name = PLATFORMS[platform].shortName;
 
   useEffect(() => {
@@ -268,28 +333,35 @@ export function ChecksChip({
             </button>
           </div>
 
-          {issues.length > 0 && (
-            <ul className="warn-list">
-              {issues.map((issue, index) => (
-                <li key={index} className="warn-item sev-hard">
-                  <span className="warn-scope">Fix before running</span>
-                  <span>{issue.message}</span>
-                </li>
-              ))}
-            </ul>
+          {validationErrors.length > 0 && (
+            <DiagnosticList
+              system={system}
+              diagnostics={validationErrors}
+              onSelectStep={onSelectStep}
+              onSelectInputs={onSelectInputs}
+              onSelectOutput={onSelectOutput}
+              onShowDetails={onShowDetails}
+            />
           )}
 
-          {problems.length > 0 ? (
-            <FindingList system={system} findings={problems} onSelectStep={onSelectStep} />
+          {nonValidationProblems.length > 0 ? (
+            <DiagnosticList
+              system={system}
+              diagnostics={nonValidationProblems}
+              onSelectStep={onSelectStep}
+              onSelectInputs={onSelectInputs}
+              onSelectOutput={onSelectOutput}
+              onShowDetails={onShowDetails}
+            />
           ) : (
-            issues.length === 0 &&
+            validationErrors.length === 0 &&
             system.steps.length > 0 && <p className="muted warn-none">No problems on {name}.</p>
           )}
 
           {notes.length > 0 && (
             <ul className="warn-list">
               {notes.map((note, index) => (
-                <li key={index} className="warn-item sev-info">
+                <li key={`${note.code}-${index}`} className="warn-item sev-info">
                   <span>{note.message}</span>
                 </li>
               ))}
@@ -298,15 +370,16 @@ export function ChecksChip({
 
           {system.steps.length > 0 && (
             <p className="muted checks-runs">
-              <strong>{agentRunsLabel(calls)}.</strong> {agentRunsExplanation(calls)}
+              <strong>{agentRunsLabel(diagnostics.calls)}.</strong>{' '}
+              {agentRunsExplanation(diagnostics.calls)}
             </p>
           )}
 
           <div className="checks-also" role="group" aria-label="Also check before sharing">
             <div className="checks-also-title">Also check before sharing</div>
             {PLATFORM_ORDER.filter((id) => id !== platform).map((id) => {
-              const check = also.find((c) => c.platformId === id);
-              const count = check ? check.findings.filter(isProblem).length : 0;
+              const check = diagnostics.also.find((c) => c.platformId === id);
+              const count = check ? check.diagnostics.filter(isProblem).length : 0;
               return (
                 <div key={id} className="also-check-row">
                   <label className="check">
@@ -335,15 +408,18 @@ export function ChecksChip({
             })}
           </div>
 
-          {also
-            .filter((check) => check.findings.some(isProblem))
+          {diagnostics.also
+            .filter((check) => check.diagnostics.some(isProblem))
             .map((check) => (
               <div key={check.platformId} className="warn-also">
                 <div className="warn-heading">On {PLATFORMS[check.platformId].shortName}</div>
-                <FindingList
+                <DiagnosticList
                   system={system}
-                  findings={check.findings.filter(isProblem)}
+                  diagnostics={check.diagnostics.filter(isProblem)}
                   onSelectStep={onSelectStep}
+                  onSelectInputs={onSelectInputs}
+                  onSelectOutput={onSelectOutput}
+                  onShowDetails={onShowDetails}
                 />
               </div>
             ))}

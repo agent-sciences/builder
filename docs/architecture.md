@@ -10,29 +10,36 @@ Agent Systems Studio is a static-first, zero-backend browser studio and pure-Typ
 
 ```text
 src/core/                  Pure TypeScript, zero React/DOM dependencies
-├── schema.ts              Zod schemaVersion 3 (7 orthogonal primitives from 4 traits), shared isMainSessionStep helper, plain messages for other versions, cycle/retry validation, canonical SHA-256 revision
-├── components.ts          Unified Layer-1 Component Registry (10 rail blocks, 11 component definitions, strict 1-to-1 resolveComponent & stepIconKind, safe convertStepToComponent, recipes, placeholder detection, and context-aware suggestions)
-├── flow.ts                Top-to-bottom flow layout (rows, gutter lanes, input/output nodes), insertComponent (including 2-step Split & map), edge-derived boundary cues, and describePlacement
-├── platforms.ts           5 target platform profiles, call estimation, 3-tier findings, and the author's warning for a step still with placeholder wording
+├── schema.ts              Zod schemaVersion 3 (7 orthogonal primitives from 4 traits), shared isMainSessionStep helper, plain messages for other versions, canonical SHA-256 revision, compact #z= / #s= share codecs (256 KB inflate cap)
+├── graph.ts               Single canonical DAG engine (analyzeGraph: topo order, settled waves, sinks, reachability, retrySubgraph), edge-derived boundary queries, pure structural mutations, and interactive-only normalizeSystem
+├── components.ts          Unified Layer-1 Component Registry (10 rail blocks, 11 component definitions, strict 1-to-1 resolveComponent & stepIconKind, actorMeta / formatMeta / stepPatternSummary, safe convertStepToComponent, recipes, placeholder detection, and context-aware suggestions)
+├── diagnostics.ts         Unified Diagnostic pipeline (diagnoseSystem, validateSystem, parseSystemJson, and human-readable validation/author/platform diagnostics)
+├── flow.ts                Top-to-bottom flow layout (rows, gutter lanes, input/output nodes), insertComponent (including 2-step Split & map, Branch, and multi-sink convergence), and describePlacement
+├── platforms.ts           5 target platform profiles, call estimation, 3-tier findings, and author placeholder findings
 ├── compile.ts             Complete prompt compiler, per-step preview, 3-line prompt & README spec
 ├── diagram.ts             Dark-mode-safe standalone SVG renderer with mini-topology icons (no scripts/external fonts)
-├── github.ts              GitHub URL parser, workflow & multi-workflow bundle + ZIP builder, index.json merge, raw CDN loader, and published README drift verification
+├── github.ts              GitHub URL parser, subdir validation, workflow & multi-workflow bundle + ZIP builder, index.json merge, raw CDN loader, and published README drift verification
 └── starters.ts            Built-in starters, their bundled catalog, and whether a starter is published unchanged
 
 src/cli.ts                 CLI wrapper (validate, prompt, svg, build-github, build-repo, fetch)
 
 src/web/                   React + Vite SPA (no diagram library)
-├── App.tsx                The one screen: top bar, palette, canvas, on-demand right panel; URL routing, the failed-load state, drafts, undo, picking up and placing steps
-├── RunDialog.tsx          Run as a dialog: inputs, platform, which prompt is copied and why, numbered next steps
-├── Palette.tsx            The 10 building blocks grouped under Explore · Develop · Converge · Verify: click to pick up, or drag onto a slot
-├── Flow.tsx               Description, input node and compact cards with measured SVG connectors; slots to place or drop a step on; compact Suggested next pill strip; insert, duplicate, delete
+├── App.tsx                The one screen: top bar, palette, canvas, on-demand right panel; URL routing (#z=/#s=), failed-load state, and picking up/placing steps
+├── useWorkflowStore.ts    Pure state transitions + React hook for workflow state, coalesced undo/redo history, drafts, stale-draft recovery, and reset-undo
+├── RunDialog.tsx          Run as a dialog: inputs, platform, unified diagnostics with jump links, which prompt is copied and why, numbered next steps
+├── ExampleDialog.tsx      Sticky-chrome walkthrough of packaged example runs rendered via SafeMarkdown
+├── SafeMarkdown.tsx, markdown.ts  Zero-dependency safe React Markdown parser & renderer (headings, nested lists, blockquotes, code, GFM pipe tables)
+├── Palette.tsx            The 10 building blocks grouped under Explore · Develop · Converge · Verify: click to pick up, or drag onto a slot, with zoom-safe fixed tooltips
+├── Flow.tsx               Unified Workflow Start Card and split Pattern/Task cards with measured SVG connectors, fan-in/gutter label de-collision, hover + slots, compact Suggested next pill strip, Branch, Duplicate, Delete
 ├── TitleMenu.tsx          Menu behind the workflow title: loaded repo, starters, drafts, file actions
-├── ChecksChip.tsx         The one platform control: readiness chip and its panel (choice, findings, also-check, estimate)
-├── Inspector.tsx          Trait-driven right panel (zero top-level morph dropdowns + explicit Advanced → Change step type), inputs, or workflow details; a sheet on phones
-├── icons.tsx              Inline UI icons and DESIGN.md 20×20 mini-topology SVGs
-├── drafts.ts, prefs.ts    Per-workflow drafts and the remembered platform choice
+├── ChecksChip.tsx         The one platform & diagnostics control: readiness chip and its panel (clickable step/input/output/details links, also-check, estimate)
+├── Inspector.tsx          Thin router delegating to StepInspector or WorkflowPanels
+├── StepInspector.tsx      Trait-driven step settings panel (with 1-click Withhold from this step, override warning banner, and Advanced → Change step type)
+├── WorkflowPanels.tsx     Workflow inputs (with Back-to-step navigation), output/example editor, and workflow details panels
+├── icons.tsx              Inline UI icons and 20×20 mini-topology SVGs
+├── drafts.ts, prefs.ts    Per-workflow v3 drafts and remembered v3 platform preferences (with v2 read fallback)
 ├── Dialog.tsx             Modal on the native <dialog> element (focus, Escape, inert page behind)
-├── ShareModal.tsx         A link to edit, or publishing to GitHub as ordered steps (.zip, upload link, 3-line prompt)
+├── ShareModal.tsx         Compact #z= link to edit, or publishing to GitHub as ordered steps (.zip, upload link, 3-line prompt) with inline folder validation
 └── OpenRepoModal.tsx      One pasted GitHub link or owner/repo, or a local system.json
 ```
 

@@ -1,34 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
 import {
   DEFAULT_WORKFLOW_ID,
   DEFAULT_WORKFLOW_NAME,
-  decodeShareFragment,
-  deleteStep,
-  followOutputName,
   hasExampleRun,
-  newBlankSystem,
+  isShareHash,
   sameExampleRun,
   slugifyId,
   systemRevision,
-  validateSystem,
   type AgentSystem,
   type RepoIndex,
 } from '../core/schema.ts';
-import {
-  describePlacement,
-  duplicateStep,
-  insertComponent,
-  type ComponentInsertResult,
-} from '../core/flow.ts';
+import { analyzeGraph, deleteStepMutation, duplicateStep } from '../core/graph.ts';
+import { describePlacement, insertComponent, type ComponentInsertResult } from '../core/flow.ts';
 import { findRailItem, resolveRailItemId, type RailItemId } from '../core/components.ts';
-import {
-  assessForAuthor,
-  assessPlatform,
-  estimateCalls,
-  groupFindings,
-  type PlatformId,
-  type PlatformFinding,
-} from '../core/platforms.ts';
+import { PLATFORMS, type PlatformId } from '../core/platforms.ts';
+import { decodeShareFragment, diagnoseSystem } from '../core/diagnostics.ts';
 import { fetchRepoCatalog, loadFromGitHub, type GitHubLoadResult } from '../core/github.ts';
 import {
   DEFAULT_STARTER,
@@ -40,21 +26,20 @@ import {
 } from '../core/starters.ts';
 import type { InputValues } from '../core/compile.ts';
 import {
-  createLocalDraftKey,
-  deleteDraft,
   getLastActiveDraftKey,
   isStaleDraftKey,
   loadDrafts,
-  parkStaleDraft,
   repoDraftKey,
-  setLastActiveDraftKey,
   shareDraftKey,
-  staleDraftKey,
   starterDraftKey,
-  upsertDraft,
   type DraftOrigin,
   type DraftRecord,
 } from './drafts.ts';
+import {
+  useWorkflowStore,
+  type ActiveWorkflowMeta,
+  type CommitOptions,
+} from './useWorkflowStore.ts';
 import { Flow, STEP_DRAG_TYPE } from './Flow.tsx';
 import { Palette } from './Palette.tsx';
 import { Inspector } from './Inspector.tsx';
@@ -62,8 +47,9 @@ import { RunDialog, type HostedWorkflowSource } from './RunDialog.tsx';
 import { ExampleDialog } from './ExampleDialog.tsx';
 import { TitleMenu, type LoadedCatalog, type MenuTools } from './TitleMenu.tsx';
 import { loadAlsoCheck, loadPlatform, saveAlsoCheck, savePlatform } from './prefs.ts';
-import { ChecksChip, checksState, type PlatformCheck } from './ChecksChip.tsx';
+import { ChecksChip, checksState } from './ChecksChip.tsx';
 import {
+  BlockedIcon,
   ChevronDownIcon,
   PencilIcon,
   PlayIcon,
@@ -83,25 +69,6 @@ type ExternalSource = {
   catalog?: RepoIndex;
 };
 
-type ActiveWorkflowMeta = {
-  key: string;
-  origin: DraftOrigin;
-  baseSystem?: AgentSystem;
-  baseRevision: string;
-};
-
-type StaleDraftConflict = {
-  /** Key of the parked draft (see staleDraftKey). */
-  key: string;
-  draft: DraftRecord;
-  sourceName: string;
-};
-
-type RemovedDraft = {
-  record: DraftRecord;
-  wasActive: boolean;
-};
-
 /** A workflow the address asked for that could not be opened: what it was, and why. */
 type LoadError = {
   what: string;
@@ -115,7 +82,7 @@ type HeldItem = {
   keyboard: boolean;
 };
 
-/** A step (or 2-step motif) that was just added: the status line and what to flash briefly. */
+/** A step (or 2-step motif) that was just added, or an automatic graph repair note with Undo. */
 type Placement = {
   stepIds: string[];
   message: string;
@@ -123,13 +90,12 @@ type Placement = {
   outputMoved: boolean;
 };
 
-const HISTORY_COALESCE_MS = 1000;
 /** How long the marks on a newly added step and its connectors stay. */
 const PLACEMENT_FLASH_MS = 1500;
 /** How long the line that says what was added stays, unless dismissed or overtaken first. */
 const PLACEMENT_NOTE_MS = 10_000;
 
-/** Replaces the query string and clears any #s= fragment. */
+/** Replaces the query string and clears any #z= / #s= fragment. */
 function replaceUrl(search: string): void {
   const next = new URL(window.location.href);
   const query = new URLSearchParams(search).toString();
@@ -176,6 +142,17 @@ function markArticleDraft(meta: ActiveWorkflowMeta): void {
   replaceUrl(params.toString());
 }
 
+function syncDraftUrl(meta: ActiveWorkflowMeta, saved: boolean): void {
+  if (!saved) {
+    if (new URLSearchParams(window.location.search).get('draft') === meta.key)
+      dropUrlParams('draft');
+  } else if (meta.origin.kind === 'share') {
+    if (isShareHash(window.location.hash)) replaceUrl('');
+  } else if (meta.origin.kind !== 'blank') {
+    markArticleDraft(meta);
+  }
+}
+
 /** Links with inputs open Run by default. Article links use run=0 to show the workflow first. */
 function opensRunDialog(): boolean {
   if (typeof window === 'undefined') return false;
@@ -190,39 +167,46 @@ function hostStarterRepo(): string | undefined {
   return document.body.dataset.starterRepo?.trim() || undefined;
 }
 
-/** Step positions are computed from the wiring, so any stored layout is dropped on load. */
-function stripLayout(system: AgentSystem): AgentSystem {
-  const { layout: _layout, ...rest } = system;
-  return rest;
-}
-
-function defaultStarterMeta(): ActiveWorkflowMeta {
-  const starter = DEFAULT_STARTER;
-  return {
-    key: starterDraftKey(starter.id),
-    origin: { kind: 'starter', starterId: starter.id },
-    baseSystem: structuredClone(starter),
-    baseRevision: systemRevision(starter),
-  };
-}
-
 export function App() {
-  const [system, setSystem] = useState<AgentSystem>(() => structuredClone(DEFAULT_STARTER));
-  const [activeMeta, setActiveMeta] = useState<ActiveWorkflowMeta>(defaultStarterMeta);
-  const [drafts, setDrafts] = useState<Record<string, DraftRecord>>(() => loadDrafts());
-  const [staleDraft, setStaleDraft] = useState<StaleDraftConflict | undefined>();
-  const [removedDraft, setRemovedDraft] = useState<RemovedDraft | undefined>();
-  const [resetUndo, setResetUndo] = useState<AgentSystem | undefined>();
+  const store = useWorkflowStore(syncDraftUrl);
+  const {
+    system,
+    activeMeta,
+    drafts,
+    staleDraft,
+    removedDraft,
+    resetUndo,
+    canUndo,
+    canRedo,
+    getCurrentSystem,
+    getCurrentMeta,
+    commitEdit: storeCommitEdit,
+    applyUndo: storeApplyUndo,
+    flushHistoryGroup,
+    resetToBase: storeResetToBase,
+    undoReset: storeUndoReset,
+    dismissResetUndo,
+    openParkedEdits: storeOpenParkedEdits,
+    openSourceWorkflow: storeOpenSourceWorkflow,
+    openStoredDraft: storeOpenStoredDraft,
+    createBlankWorkflow: storeCreateBlankWorkflow,
+    openLoadedFile: storeOpenLoadedFile,
+    removeDraft: storeRemoveDraft,
+    undoRemoveDraft: storeUndoRemoveDraft,
+    dismissRemovedDraft,
+  } = store;
+
   const [flowKey, setFlowKey] = useState(0);
   const [selectedId, setSelectedId] = useState<string>('');
   // The right panel shows a selected step, or the workflow's own details when asked for.
   const [sidePanel, setSidePanel] = useState<'' | 'details' | 'inputs' | 'output'>('');
+  const [inputsReturnStepId, setInputsReturnStepId] = useState<string>('');
   const [canvasDropOver, setCanvasDropOver] = useState(false);
   const [held, setHeld] = useState<HeldItem | undefined>();
   const [placement, setPlacement] = useState<Placement | undefined>();
   const [flashing, setFlashing] = useState(false);
-  const [platform, setPlatform] = useState<PlatformId>(loadPlatform);
-  const [alsoCheck, setAlsoCheck] = useState<PlatformId[]>(loadAlsoCheck);
+  const [platform, setPlatform] = useState<PlatformId>(() => loadPlatform());
+  const [alsoCheck, setAlsoCheck] = useState<PlatformId[]>(() => loadAlsoCheck());
   const [checksOpen, setChecksOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // The title's text while it is being renamed in place; null when it is not.
@@ -250,164 +234,48 @@ export function App() {
   // False until the address has been read, so a dialog never opens over the wrong workflow.
   const [hydrated, setHydrated] = useState(false);
 
-  const history = useRef<{ past: AgentSystem[]; future: AgentSystem[] }>({ past: [], future: [] });
-  const historyGroup = useRef<{ key: string; timer?: ReturnType<typeof setTimeout> } | null>(null);
-  const systemRef = useRef(system);
-  systemRef.current = system;
-  const activeMetaRef = useRef(activeMeta);
-  activeMetaRef.current = activeMeta;
-  // Older edits the user chose to open (see openParkedEdits), so that undoing that choice can
-  // park them again and they are never left only on the redo stack.
-  const adoptedEdits = useRef<{
-    before: AgentSystem;
-    after: AgentSystem;
-    conflict: StaleDraftConflict;
-    parked: boolean;
-  } | null>(null);
-
-  const flushHistoryGroup = useCallback(() => {
-    if (historyGroup.current?.timer) {
-      clearTimeout(historyGroup.current.timer);
-    }
-    historyGroup.current = null;
-  }, []);
-
-  /** Called whenever a different workflow is opened. */
-  const resetHistory = useCallback(() => {
-    flushHistoryGroup();
-    history.current = { past: [], future: [] };
-    adoptedEdits.current = null;
-    setResetUndo(undefined);
+  const resetUiChrome = useCallback(() => {
     setChecksOpen(false);
     setMenuOpen(false);
     setRenameDraft(null);
     setSidePanel('');
+    setInputsReturnStepId('');
     setExampleOpen(false);
     setLoadError(undefined);
     setHeld(undefined);
     setPlacement(undefined);
-  }, [flushHistoryGroup]);
-
-  useEffect(() => () => flushHistoryGroup(), [flushHistoryGroup]);
-
-  const syncDraftForState = useCallback((nextSystem: AgentSystem, meta: ActiveWorkflowMeta) => {
-    const nextRev = systemRevision(nextSystem);
-    if (meta.origin.kind === 'blank' || meta.origin.kind === 'file') {
-      const updated = upsertDraft({
-        key: meta.key,
-        origin: meta.origin,
-        baseRevision: meta.baseRevision,
-        system: nextSystem,
-        updatedAt: Date.now(),
-      });
-      setDrafts(updated);
-      setLastActiveDraftKey(meta.key);
-      if (meta.origin.kind === 'file') markArticleDraft(meta);
-      return;
-    }
-
-    const exampleEdited = meta.baseSystem
-      ? !sameExampleRun(nextSystem.exampleRun, meta.baseSystem.exampleRun)
-      : false;
-    if (nextRev !== meta.baseRevision || exampleEdited) {
-      const updated = upsertDraft({
-        key: meta.key,
-        origin: meta.origin,
-        baseRevision: meta.baseRevision,
-        system: nextSystem,
-        updatedAt: Date.now(),
-      });
-      setDrafts(updated);
-      if (meta.origin.kind === 'starter' || meta.origin.kind === 'repo') markArticleDraft(meta);
-      if (meta.origin.kind === 'share') {
-        if (window.location.hash.startsWith('#s=')) {
-          replaceUrl('');
-        }
-        setLastActiveDraftKey(meta.key);
-      } else if (meta.origin.kind === 'starter') {
-        setLastActiveDraftKey(meta.key);
-      }
-    } else {
-      const updated = deleteDraft(meta.key);
-      setDrafts(updated);
-      if (new URLSearchParams(window.location.search).get('draft') === meta.key) {
-        dropUrlParams('draft');
-      }
-      if (meta.origin.kind === 'starter') {
-        setLastActiveDraftKey(meta.key);
-      }
-    }
   }, []);
 
-  const commitChange = useCallback(
-    (next: AgentSystem, opts?: { recordHistory?: boolean; historyGroup?: string }) => {
-      const recordHistory = opts?.recordHistory ?? true;
-      const groupKey = opts?.historyGroup;
-      if (recordHistory) {
-        if (groupKey) {
-          if (historyGroup.current?.key === groupKey) {
-            if (historyGroup.current.timer) clearTimeout(historyGroup.current.timer);
-            historyGroup.current.timer = setTimeout(flushHistoryGroup, HISTORY_COALESCE_MS);
-          } else {
-            flushHistoryGroup();
-            history.current.past = [...history.current.past.slice(-49), systemRef.current];
-            history.current.future = [];
-            historyGroup.current = {
-              key: groupKey,
-              timer: setTimeout(flushHistoryGroup, HISTORY_COALESCE_MS),
-            };
-          }
-        } else {
-          flushHistoryGroup();
-          history.current.past = [...history.current.past.slice(-49), systemRef.current];
-          history.current.future = [];
-        }
-      }
-      systemRef.current = next;
-      setSystem(next);
-      // Any edit overtakes the line about the step added before it, so its Undo is never stale.
-      setPlacement(undefined);
-      syncDraftForState(next, activeMetaRef.current);
-    },
-    [flushHistoryGroup, syncDraftForState],
-  );
-
   /**
-   * An edit made in the editor. The final output name follows the last step's output name
-   * until the author sets one (see followOutputName).
+   * Commits an interactive workflow edit via `useWorkflowStore` (routing through
+   * `normalizeSystem`). Any automatic graph-repair notes (e.g., pruning a retry whose target
+   * no longer reaches the check) are surfaced in `.canvas-status` with an `Undo` action.
    */
   const commitEdit = useCallback(
-    (next: AgentSystem, opts?: { recordHistory?: boolean; historyGroup?: string }) =>
-      commitChange(followOutputName(systemRef.current, next), opts),
-    [commitChange],
+    (next: AgentSystem, opts?: Omit<CommitOptions, 'normalize'> & { suppressNotes?: boolean }) => {
+      const result = storeCommitEdit(next, opts);
+      if (result.notes.length > 0 && !opts?.suppressNotes) {
+        setPlacement({
+          stepIds: [],
+          message: result.notes.join(' '),
+          changedEdges: [],
+          outputMoved: false,
+        });
+        setFlashing(false);
+      } else {
+        setPlacement(undefined);
+      }
+      return result;
+    },
+    [storeCommitEdit],
   );
 
   const applyUndo = useCallback(
     (redo = false) => {
-      flushHistoryGroup();
-      const list = redo ? history.current.future : history.current.past;
-      const next = list.pop();
-      if (!next) return;
-      (redo ? history.current.past : history.current.future).push(systemRef.current);
-      systemRef.current = next;
-      setSystem(next);
+      storeApplyUndo(redo);
       setPlacement(undefined);
-      syncDraftForState(next, activeMetaRef.current);
-
-      const adopted = adoptedEdits.current;
-      if (adopted && !adopted.parked && next === adopted.before) {
-        // Undoing "Open my edits": park the older edits again and offer them once more.
-        adopted.parked = true;
-        setDrafts(upsertDraft(adopted.conflict.draft));
-        setStaleDraft(adopted.conflict);
-      } else if (adopted && adopted.parked && next === adopted.after) {
-        // Redoing it: the older edits are open again, so they no longer need parking.
-        adopted.parked = false;
-        setDrafts(deleteDraft(adopted.conflict.key));
-        setStaleDraft(undefined);
-      }
     },
-    [flushHistoryGroup, syncDraftForState],
+    [storeApplyUndo],
   );
 
   const openSourceWorkflow = useCallback(
@@ -421,45 +289,17 @@ export function App() {
         rememberAsLastActive?: boolean;
       } = {},
     ) => {
-      resetHistory();
-      let currentDrafts = loadDrafts();
-      const baseRev = systemRevision(base);
-      // Article runs open the published input contract. Keep an existing edit under its
-      // original key, and save any new edits to this run as a separate local copy.
-      if (currentDrafts[key] && opts.runParams?.has('repo') && hasRunInputs(opts.runParams)) {
-        key = createLocalDraftKey('file');
-        origin = { kind: 'file', label: base.name };
-      }
-      // A draft based on an older version of this workflow is parked under its own key, so
-      // editing the current version can never overwrite or delete it.
-      if (currentDrafts[key] && currentDrafts[key].baseRevision !== baseRev) {
-        currentDrafts = parkStaleDraft(key);
-      }
-      setDrafts(currentDrafts);
-      const existing = currentDrafts[key];
-      const effective = stripLayout(structuredClone(existing ? existing.system : base));
-      const parked = currentDrafts[staleDraftKey(key)];
-      setStaleDraft(parked ? { key: parked.key, draft: parked, sourceName: base.name } : undefined);
-
-      const nextMeta: ActiveWorkflowMeta = {
-        key,
-        origin,
-        baseSystem: structuredClone(base),
-        baseRevision: baseRev,
-      };
-      activeMetaRef.current = nextMeta;
-      systemRef.current = effective;
-      setActiveMeta(nextMeta);
-      setSystem(effective);
+      resetUiChrome();
+      const effective = storeOpenSourceWorkflow(base, origin, key, {
+        rememberAsLastActive: opts.rememberAsLastActive,
+        freshIfEdited: opts.runParams?.has('repo') && hasRunInputs(opts.runParams),
+      });
       setSelectedId('');
       setSource(opts.source);
       setFlowKey((k) => k + 1);
       setInputValues(linkedInputs(effective, opts.runParams));
-      if (opts.rememberAsLastActive && origin.kind !== 'file') {
-        setLastActiveDraftKey(key);
-      }
     },
-    [resetHistory],
+    [resetUiChrome, storeOpenSourceWorkflow],
   );
 
   const openStoredDraft = useCallback(
@@ -467,28 +307,10 @@ export function App() {
       record: DraftRecord,
       opts: { updateUrl?: boolean; runParams?: URLSearchParams; repoBase?: GitHubLoadResult } = {},
     ) => {
-      resetHistory();
-      const effective = stripLayout(structuredClone(record.system));
-      const baseSystem =
-        record.origin.kind === 'starter'
-          ? findStarter(record.origin.starterId)
-          : opts.repoBase?.system;
-      const nextMeta: ActiveWorkflowMeta = {
-        key: record.key,
-        origin: record.origin,
-        baseSystem,
-        baseRevision: record.baseRevision,
-      };
-      activeMetaRef.current = nextMeta;
-      systemRef.current = effective;
-      setActiveMeta(nextMeta);
-      setSystem(effective);
+      resetUiChrome();
+      const effective = storeOpenStoredDraft(record, opts.repoBase?.system);
       setSelectedId('');
       setInputValues(linkedInputs(effective, opts.runParams));
-      const parked = loadDrafts()[staleDraftKey(record.key)];
-      setStaleDraft(
-        parked ? { key: parked.key, draft: parked, sourceName: record.system.name } : undefined,
-      );
       setFlowKey((k) => k + 1);
 
       if (record.origin.kind === 'repo') {
@@ -514,7 +336,6 @@ export function App() {
             ? { label: record.origin.label, revision: record.baseRevision }
             : undefined,
         );
-        setLastActiveDraftKey(record.key);
         if (opts.updateUrl !== false) {
           replaceUrl(
             record.origin.kind === 'starter'
@@ -524,7 +345,7 @@ export function App() {
         }
       }
     },
-    [resetHistory],
+    [resetUiChrome, storeOpenStoredDraft],
   );
 
   useEffect(() => {
@@ -616,9 +437,9 @@ export function App() {
     async function hydrateFromUrl() {
       const params = new URLSearchParams(window.location.search);
 
-      if (window.location.hash.startsWith('#s=')) {
+      if (isShareHash(window.location.hash)) {
         try {
-          const decoded = decodeShareFragment(window.location.hash);
+          const decoded = await decodeShareFragment(window.location.hash);
           if (!cancelled) {
             const rev = systemRevision(decoded);
             openSourceWorkflow(
@@ -731,8 +552,15 @@ export function App() {
     void hydrateFromUrl().finally(() => {
       if (!cancelled) setHydrated(true);
     });
+    const onHashChange = () => {
+      if (isShareHash(window.location.hash)) {
+        void hydrateFromUrl();
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
     return () => {
       cancelled = true;
+      window.removeEventListener('hashchange', onHashChange);
     };
   }, [openSourceWorkflow, openLoadedRepo, openStoredDraft]);
 
@@ -753,6 +581,7 @@ export function App() {
         } else {
           setSelectedId('');
           setSidePanel('');
+          setInputsReturnStepId('');
         }
         return;
       }
@@ -780,13 +609,14 @@ export function App() {
         (event.key === 'Backspace' || event.key === 'Delete')
       ) {
         event.preventDefault();
-        commitEdit(deleteStep(systemRef.current, selectedId));
+        const deleted = deleteStepMutation(getCurrentSystem(), selectedId);
+        commitEdit(deleted.system, { notes: deleted.notes });
         setSelectedId('');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [menuOpen, checksOpen, held, selectedId, applyUndo, commitEdit]);
+  }, [menuOpen, checksOpen, held, selectedId, applyUndo, commitEdit, getCurrentSystem]);
 
   const loadStarter = (wf: AgentSystem) => {
     openSourceWorkflow(wf, { kind: 'starter', starterId: wf.id }, starterDraftKey(wf.id), {
@@ -796,115 +626,54 @@ export function App() {
   };
 
   const createBlankWorkflow = () => {
-    resetHistory();
-    const blank = newBlankSystem();
-    const key = createLocalDraftKey('blank');
-    const origin: DraftOrigin = { kind: 'blank', label: 'Blank draft' };
-    const rev = systemRevision(blank);
-    // Nothing is saved until the first edit, so repeated clicks do not pile up empty drafts.
-    const nextMeta: ActiveWorkflowMeta = { key, origin, baseRevision: rev };
-    activeMetaRef.current = nextMeta;
-    systemRef.current = blank;
-    setActiveMeta(nextMeta);
-    setSystem(blank);
+    resetUiChrome();
+    storeCreateBlankWorkflow();
     setSelectedId('');
     setInputValues({});
     setSource(undefined);
-    setStaleDraft(undefined);
     setFlowKey((k) => k + 1);
     // A new workflow is named first, in the title itself.
     setRenameDraft('');
-
     replaceUrl('');
   };
 
   const handleLoadedRepo = (result: GitHubLoadResult) => openLoadedRepo(result);
 
   const handleLoadedFile = (loaded: AgentSystem, filename: string) => {
-    resetHistory();
-    const laidOut = stripLayout(loaded);
-    const key = createLocalDraftKey('file');
-    const origin: DraftOrigin = { kind: 'file', label: filename };
-    const rev = systemRevision(laidOut);
-    const record: DraftRecord = {
-      key,
-      origin,
-      baseRevision: rev,
-      system: laidOut,
-      updatedAt: Date.now(),
-    };
-    const updatedDrafts = upsertDraft(record);
-    setDrafts(updatedDrafts);
-    setLastActiveDraftKey(key);
-
-    const nextMeta: ActiveWorkflowMeta = {
-      key,
-      origin,
-      baseSystem: structuredClone(laidOut),
-      baseRevision: rev,
-    };
-    activeMetaRef.current = nextMeta;
-    systemRef.current = laidOut;
-    setActiveMeta(nextMeta);
-    setSystem(laidOut);
+    resetUiChrome();
+    const laidOut = storeOpenLoadedFile(loaded, filename);
     setSelectedId('');
     setInputValues({});
-    setSource({ label: filename, revision: rev });
-    setStaleDraft(undefined);
+    setSource({ label: filename, revision: systemRevision(laidOut) });
     setFlowKey((k) => k + 1);
-
     replaceUrl('');
   };
 
   const handleRemoveDraft = (draftKey: string) => {
-    const record = loadDrafts()[draftKey];
-    const wasActive = activeMetaRef.current.key === draftKey;
-    const updated = deleteDraft(draftKey);
-    setDrafts(updated);
-    if (record) setRemovedDraft({ record, wasActive });
-    if (adoptedEdits.current?.conflict.key === draftKey) adoptedEdits.current = null;
-    if (staleDraft?.key === draftKey) {
-      setStaleDraft(undefined);
-    }
+    const { wasActive } = storeRemoveDraft(draftKey);
     if (wasActive) {
       loadStarter(DEFAULT_STARTER);
     }
   };
 
   const undoRemoveDraft = () => {
-    if (!removedDraft) return;
-    const { record, wasActive } = removedDraft;
-    setDrafts(upsertDraft(record));
-    setRemovedDraft(undefined);
-    if (isStaleDraftKey(record.key)) {
-      if (staleDraftKey(activeMetaRef.current.key) === record.key) {
-        setStaleDraft({ key: record.key, draft: record, sourceName: systemRef.current.name });
-      }
-    } else if (wasActive) {
-      openStoredDraft(record);
+    const { reopenRecord } = storeUndoRemoveDraft();
+    if (reopenRecord) {
+      openStoredDraft(reopenRecord);
     }
   };
 
   const openParkedEdits = () => {
-    if (!staleDraft) return;
-    // Undoable: the current version goes onto the undo stack before the older edits replace it.
-    const before = systemRef.current;
-    const after = stripLayout(structuredClone(staleDraft.draft.system));
-    commitChange(after);
-    adoptedEdits.current = { before, after, conflict: staleDraft, parked: false };
-    setDrafts(deleteDraft(staleDraft.key));
-    setStaleDraft(undefined);
+    storeOpenParkedEdits();
+    setPlacement(undefined);
     setSelectedId('');
     setFlowKey((k) => k + 1);
   };
 
   const resetToBase = () => {
-    const meta = activeMetaRef.current;
-    if (!meta.baseSystem) return;
-    const restored = stripLayout(structuredClone(meta.baseSystem));
-    // On a narrow screen Undo sits inside the title menu, so Reset gets an Undo of its own.
-    setResetUndo(systemRef.current);
-    commitChange(restored, { recordHistory: true });
+    const restored = storeResetToBase();
+    if (!restored) return;
+    setPlacement(undefined);
     if (selectedId && !restored.steps.some((s) => s.id === selectedId)) {
       setSelectedId('');
     }
@@ -929,23 +698,36 @@ export function App() {
 
   const showStep = (stepId: string) => {
     setSelectedId(stepId);
+    setInputsReturnStepId('');
     requestAnimationFrame(() => {
-      document
-        .querySelector(`.flow-card[data-step-id="${CSS.escape(stepId)}"]`)
-        ?.scrollIntoView({ block: 'nearest' });
+      const card = document.querySelector<HTMLElement>(
+        `.flow-card[data-step-id="${CSS.escape(stepId)}"]`,
+      );
+      if (!card) return;
+      card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      const scroller = card.closest<HTMLElement>('.flow-scroll');
+      const panel = document.querySelector<HTMLElement>('.inspector');
+      if (scroller && panel) {
+        const cardRect = card.getBoundingClientRect();
+        const panelRect = panel.getBoundingClientRect();
+        const scrollerRect = scroller.getBoundingClientRect();
+        if (panelRect.left < scrollerRect.right && panelRect.left > scrollerRect.left + 80) {
+          const overlap = cardRect.right - (panelRect.left - 12);
+          if (overlap > 0) scroller.scrollLeft += overlap;
+        }
+      }
     });
   };
 
   /**
    * Commits a step that was just added, however it was added (placed from the palette,
-   * dropped, or chosen from a "+" menu), then says what changed: where the step went, and
-   * whether it now produces the final output. Adding a step can rewire its neighbours, so the
-   * step and every connector that changed are marked for a moment.
+   * dropped, or chosen from a "+" / Branch menu), then says what changed: where the step went,
+   * and whether it now produces the final output.
    */
   const commitPlacement = (result: ComponentInsertResult) => {
-    const before = systemRef.current;
-    commitEdit(result.system);
-    const note = describePlacement(before, systemRef.current, result.stepId, result.addedStepIds);
+    const before = getCurrentSystem();
+    const committed = commitEdit(result.system, { suppressNotes: true });
+    const note = describePlacement(before, committed.system, result.stepId, result.addedStepIds);
     setHeld(undefined);
     setPlacement({ stepIds: result.addedStepIds, ...note });
     setFlashing(true);
@@ -959,16 +741,19 @@ export function App() {
   };
 
   const addItem = (itemId: RailItemId) =>
-    commitPlacement(insertComponent(systemRef.current, itemId, { kind: 'end' }));
+    commitPlacement(insertComponent(getCurrentSystem(), itemId, { kind: 'end' }));
 
   const prependItemToFlow = (itemId: RailItemId) =>
-    commitPlacement(insertComponent(systemRef.current, itemId, { kind: 'start' }));
+    commitPlacement(insertComponent(getCurrentSystem(), itemId, { kind: 'start' }));
 
   const insertItemBetweenSteps = (itemId: RailItemId, fromId: string, toId: string) =>
-    commitPlacement(insertComponent(systemRef.current, itemId, { kind: 'between', fromId, toId }));
+    commitPlacement(insertComponent(getCurrentSystem(), itemId, { kind: 'between', fromId, toId }));
 
   const insertItemAfterStep = (itemId: RailItemId, afterId: string) =>
-    commitPlacement(insertComponent(systemRef.current, itemId, { kind: 'after', afterId }));
+    commitPlacement(insertComponent(getCurrentSystem(), itemId, { kind: 'after', afterId }));
+
+  const branchItemFromStep = (itemId: RailItemId, siblingId: string) =>
+    commitPlacement(insertComponent(getCurrentSystem(), itemId, { kind: 'branch', siblingId }));
 
   /**
    * From the palette: a click picks the item up, and a click on a slot in the flow then
@@ -977,7 +762,7 @@ export function App() {
    * go, so there it is added at once.
    */
   const pickUpItem = (itemId: RailItemId, viaKeyboard: boolean) => {
-    if (systemRef.current.steps.length === 0) {
+    if (getCurrentSystem().steps.length === 0) {
       addItem(itemId);
       return;
     }
@@ -989,7 +774,7 @@ export function App() {
   };
 
   const duplicateSelectedStep = (stepId: string) => {
-    const result = duplicateStep(systemRef.current, stepId);
+    const result = duplicateStep(getCurrentSystem(), stepId);
     if (!result) return;
     commitEdit(result.system);
     setSelectedId(result.stepId);
@@ -998,11 +783,13 @@ export function App() {
   /** Selecting something in the flow puts back any step type that was picked up. */
   const selectStep = (stepId: string) => {
     setHeld(undefined);
+    setInputsReturnStepId('');
     setSelectedId(stepId);
   };
 
   const removeStep = (stepId: string) => {
-    commitEdit(deleteStep(systemRef.current, stepId));
+    const deleted = deleteStepMutation(getCurrentSystem(), stepId);
+    commitEdit(deleted.system, { notes: deleted.notes });
     setSelectedId('');
   };
 
@@ -1037,34 +824,11 @@ export function App() {
     };
   }, [placement]);
 
-  const issues = useMemo(() => validateSystem(system), [system]);
-  // What the chip, the step cards and the Share dialog say about the chosen platform. It
-  // includes any step that still has placeholder wording, so "Ready" means ready.
-  const assessment = useMemo(
-    () => groupFindings(assessForAuthor(system, platform)),
-    [system, platform],
+  const graph = useMemo(() => analyzeGraph(system), [system]);
+  const diagnostics = useMemo(
+    () => diagnoseSystem(system, platform, alsoCheck),
+    [system, platform, alsoCheck],
   );
-  // Platforms an author also wants checked. Their problems are named beside the chip's own
-  // state, on the steps they concern, and in the Share dialog.
-  const alsoChecks = useMemo<PlatformCheck[]>(
-    () =>
-      alsoCheck
-        .filter((id) => id !== platform)
-        .map((id) => ({ platformId: id, findings: assessPlatform(system, id) })),
-    [alsoCheck, platform, system],
-  );
-  // The same problems by step, so a card can say where else it fails.
-  const alsoByStep = useMemo(() => {
-    const byStep: Record<string, PlatformFinding[]> = {};
-    for (const check of alsoChecks) {
-      for (const finding of check.findings) {
-        if (finding.severity === 'info' || finding.stepId === 'system') continue;
-        (byStep[finding.stepId] ??= []).push(finding);
-      }
-    }
-    return byStep;
-  }, [alsoChecks]);
-  const calls = useMemo(() => estimateCalls(system), [system]);
   const fullRevision = useMemo(() => systemRevision(system), [system]);
   const essayUrl = typeof document !== 'undefined' ? document.body.dataset.essay : undefined;
   const starterRepo = hostStarterRepo();
@@ -1107,7 +871,7 @@ export function App() {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [drafts, loadedCatalog]);
 
-  const checks = checksState(system, platform, assessment.all, issues, alsoChecks);
+  const checks = checksState(system, diagnostics);
   // While a workflow is on its way from GitHub the title must not name the one it replaces.
   const workflowName = loadingUrl
     ? 'Loading…'
@@ -1119,12 +883,44 @@ export function App() {
   const closePanel = () => {
     setSelectedId('');
     setSidePanel('');
+    setInputsReturnStepId('');
+  };
+
+  const openInputsPanel = (rememberStepId = '') => {
+    setChecksOpen(false);
+    setHeld(undefined);
+    setInputsReturnStepId(rememberStepId);
+    setSelectedId('');
+    setSidePanel('inputs');
+  };
+
+  const openOutputPanel = () => {
+    setChecksOpen(false);
+    setHeld(undefined);
+    setInputsReturnStepId('');
+    setSelectedId('');
+    setSidePanel('output');
+  };
+
+  const openDetailsPanel = () => {
+    setChecksOpen(false);
+    setHeld(undefined);
+    setInputsReturnStepId('');
+    setSelectedId('');
+    setSidePanel('details');
   };
 
   const selectStepFromList = (stepId: string) => {
     setChecksOpen(false);
     showStep(stepId);
   };
+
+  const inputsReturnStep = useMemo(() => {
+    if (!inputsReturnStepId) return undefined;
+    const step = graph.stepById.get(inputsReturnStepId);
+    if (!step) return undefined;
+    return { id: step.id, number: graph.numberOf[step.id] ?? 1, name: step.name };
+  }, [inputsReturnStepId, graph]);
 
   const startRename = () => {
     if (loadError) return;
@@ -1139,12 +935,12 @@ export function App() {
    */
   const commitRename = () => {
     if (renameDraft === null) return;
-    const current = systemRef.current;
+    const current = getCurrentSystem();
     const name = renameDraft.trim() || DEFAULT_WORKFLOW_NAME;
     setRenameDraft(null);
     if (name === current.name) return;
     const follows =
-      activeMetaRef.current.origin.kind === 'blank' &&
+      getCurrentMeta().origin.kind === 'blank' &&
       current.id === slugifyId(current.name, DEFAULT_WORKFLOW_ID);
     commitEdit({
       ...current,
@@ -1161,12 +957,11 @@ export function App() {
     dropUrlParams('run', 'task', ...namedInputs);
   };
 
-  const canUndo = history.current.past.length > 0;
-  const canRedo = history.current.future.length > 0;
   // On a phone the chip leaves the top bar, so a mark beside the title stands in for it: for a
   // blocker, and for a warning too, which would otherwise show only once Run is open.
   const hasBlocker = checks.severity === 'hard' || checks.also?.severity === 'hard';
   const hasProblem = hasBlocker || checks.severity === 'warning';
+  const actionDisabled = system.steps.length === 0 || Boolean(loadError);
 
   const menuTools: MenuTools = {
     canUndo,
@@ -1175,7 +970,7 @@ export function App() {
     onRedo: () => applyUndo(true),
     onRename: startRename,
     onShare: () => setShareOpen(true),
-    shareDisabled: issues.length > 0,
+    shareDisabled: actionDisabled,
     checks,
     onChecks: () => setChecksOpen(true),
     onReset: isEditedFromBase ? resetToBase : undefined,
@@ -1224,7 +1019,7 @@ export function App() {
                   title="Show platform checks"
                   onClick={() => setChecksOpen((open) => !open)}
                 >
-                  <WarningIcon />
+                  {hasBlocker ? <BlockedIcon /> : <WarningIcon />}
                 </button>
               )}
               {!loadError && (
@@ -1287,14 +1082,7 @@ export function App() {
               onRemoveDraft={handleRemoveDraft}
               onBlank={createBlankWorkflow}
               onOpen={() => setOpenRepoOpen(true)}
-              onDetails={
-                loadError
-                  ? undefined
-                  : () => {
-                      setSelectedId('');
-                      setSidePanel('details');
-                    }
-              }
+              onDetails={loadError ? undefined : openDetailsPanel}
               onClose={() => setMenuOpen(false)}
             />
           )}
@@ -1331,29 +1119,30 @@ export function App() {
             platform={platform}
             onPlatformChange={setPlatform}
             state={checks}
-            findings={assessment.all}
-            issues={issues}
+            diagnostics={diagnostics}
             alsoCheck={alsoCheck}
             onAlsoCheckChange={setAlsoCheck}
-            also={alsoChecks}
-            calls={calls}
             open={checksOpen}
             onOpenChange={setChecksOpen}
             onSelectStep={selectStepFromList}
+            onSelectInputs={() => openInputsPanel()}
+            onSelectOutput={openOutputPanel}
+            onShowDetails={openDetailsPanel}
           />
         )}
         <button
           type="button"
           className="bar-share"
           onClick={() => setShareOpen(true)}
-          disabled={issues.length > 0 || Boolean(loadError)}
+          disabled={actionDisabled}
+          title={system.steps.length === 0 && !loadError ? 'Add a step first' : undefined}
         >
           Share
         </button>
         <button
           type="button"
           className="primary bar-run"
-          disabled={system.steps.length === 0 || Boolean(loadError)}
+          disabled={actionDisabled}
           title={system.steps.length === 0 && !loadError ? 'Add a step first' : undefined}
           onClick={() => setRunOpen(true)}
         >
@@ -1395,7 +1184,7 @@ export function App() {
               type="button"
               className="small subtle"
               aria-label="Dismiss"
-              onClick={() => setRemovedDraft(undefined)}
+              onClick={dismissRemovedDraft}
             >
               ×
             </button>
@@ -1411,8 +1200,8 @@ export function App() {
               type="button"
               className="small"
               onClick={() => {
-                commitChange(resetUndo);
-                setResetUndo(undefined);
+                storeUndoReset();
+                setPlacement(undefined);
               }}
             >
               Undo reset
@@ -1421,7 +1210,7 @@ export function App() {
               type="button"
               className="small subtle"
               aria-label="Dismiss"
-              onClick={() => setResetUndo(undefined)}
+              onClick={dismissResetUndo}
             >
               ×
             </button>
@@ -1449,6 +1238,7 @@ export function App() {
           onPick={pickUpItem}
           onDragStart={() => setHeld(undefined)}
           disabled={Boolean(loadError)}
+          isEmpty={system.steps.length === 0}
         />
 
         <main className="workspace">
@@ -1514,8 +1304,9 @@ export function App() {
                 selectedId={selectedId}
                 inputsSelected={!selectedId && sidePanel === 'inputs'}
                 outputSelected={!selectedId && sidePanel === 'output'}
-                findingsByStep={assessment.byStep}
-                alsoFindingsByStep={alsoByStep}
+                diagnosticsByStep={diagnostics.byStep}
+                alsoDiagnosticsByStep={diagnostics.alsoByStep}
+                primarySupportsSubagents={PLATFORMS[platform].supportsSubagents}
                 heldItem={held?.itemId ?? ''}
                 heldFromKeyboard={held?.keyboard ?? false}
                 flash={
@@ -1528,25 +1319,14 @@ export function App() {
                     : undefined
                 }
                 onSelect={selectStep}
-                onSelectInputs={() => {
-                  setHeld(undefined);
-                  setSelectedId('');
-                  setSidePanel('inputs');
-                }}
-                onSelectOutput={() => {
-                  setHeld(undefined);
-                  setSelectedId('');
-                  setSidePanel('output');
-                }}
-                onShowDetails={() => {
-                  setHeld(undefined);
-                  setSelectedId('');
-                  setSidePanel('details');
-                }}
+                onSelectInputs={() => openInputsPanel()}
+                onSelectOutput={openOutputPanel}
+                onShowDetails={openDetailsPanel}
                 onShowExample={() => setExampleOpen(true)}
                 onPrepend={prependItemToFlow}
                 onInsert={insertItemBetweenSteps}
                 onInsertAfter={insertItemAfterStep}
+                onBranch={branchItemFromStep}
                 onAppend={addItem}
                 onDuplicate={duplicateSelectedStep}
                 onDelete={removeStep}
@@ -1555,8 +1335,7 @@ export function App() {
           )}
           {/* One line about the flow, floating over the foot of the canvas so nothing moves
               when it comes and goes: how to place a component that is picked up, or what a step
-              that was just added changed. It is always in the page, so a screen reader hears
-              the line when it appears. */}
+              that was just added/repaired changed. Always mounted for live screen-reader output. */}
           <div className="canvas-status" role="status">
             {held ? (
               <div className="canvas-status-line">
@@ -1594,28 +1373,26 @@ export function App() {
             selectedId={selectedId}
             view={sidePanel === 'inputs' || sidePanel === 'output' ? sidePanel : 'details'}
             primaryPlatform={platform}
-            stepFindings={
+            stepDiagnostics={
               selectedId
-                ? [...(assessment.byStep[selectedId] ?? []), ...(alsoByStep[selectedId] ?? [])]
+                ? [
+                    ...(diagnostics.byStep[selectedId] ?? []),
+                    ...(diagnostics.alsoByStep[selectedId] ?? []),
+                  ]
                 : []
             }
-            onChange={(next, groupKey) =>
-              commitEdit(next, { recordHistory: true, historyGroup: groupKey })
+            diagnosticsByInput={diagnostics.byInput}
+            systemDiagnostics={diagnostics.primary.filter((d) => d.scope.kind === 'system')}
+            returnToStep={inputsReturnStep}
+            onReturnToStep={(stepId) => showStep(stepId)}
+            onChange={(next, groupKey, notes) =>
+              commitEdit(next, { recordHistory: true, historyGroup: groupKey, notes })
             }
             onFlushHistory={flushHistoryGroup}
             onSelect={setSelectedId}
-            onSelectInputs={() => {
-              setSelectedId('');
-              setSidePanel('inputs');
-            }}
-            onSelectOutput={() => {
-              setSelectedId('');
-              setSidePanel('output');
-            }}
-            onShowDetails={() => {
-              setSelectedId('');
-              setSidePanel('details');
-            }}
+            onSelectInputs={() => openInputsPanel(selectedId)}
+            onSelectOutput={openOutputPanel}
+            onShowDetails={openDetailsPanel}
             onShowExample={() => setExampleOpen(true)}
             onClose={closePanel}
           />
@@ -1624,8 +1401,10 @@ export function App() {
 
       {runOpen && hydrated && !loadingUrl && !loadError && system.steps.length > 0 && (
         <RunDialog
+          key={`${activeMeta.key}:${system.id}`}
           system={system}
           platform={platform}
+          diagnostics={diagnostics}
           onPlatformChange={setPlatform}
           values={inputValues}
           onChangeValues={setInputValues}
@@ -1641,6 +1420,10 @@ export function App() {
             if (!next) return;
             loadStarter(next);
           }}
+          onSelectStep={selectStepFromList}
+          onSelectInputs={() => openInputsPanel()}
+          onSelectOutput={openOutputPanel}
+          onShowDetails={openDetailsPanel}
           onClose={closeRun}
         />
       )}
@@ -1650,8 +1433,7 @@ export function App() {
           system={system}
           onEdit={() => {
             setExampleOpen(false);
-            setSelectedId('');
-            setSidePanel('output');
+            openOutputPanel();
           }}
           onRun={
             system.steps.length > 0
@@ -1668,17 +1450,21 @@ export function App() {
       {shareOpen && (
         <ShareModal
           system={system}
+          diagnostics={diagnostics}
           origin={
             source?.repo
               ? { repo: source.repo, ref: source.ref || 'main', subdir: source.subdir ?? '' }
               : undefined
           }
           loadedCatalog={loadedCatalog}
-          checked={[{ platformId: platform, findings: assessment.all }, ...alsoChecks]}
           onShowChecks={() => {
             setShareOpen(false);
             setChecksOpen(true);
           }}
+          onSelectStep={selectStepFromList}
+          onSelectInputs={() => openInputsPanel()}
+          onSelectOutput={openOutputPanel}
+          onShowDetails={openDetailsPanel}
           onClose={() => setShareOpen(false)}
         />
       )}

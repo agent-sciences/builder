@@ -10,12 +10,12 @@ import {
   type DragEvent,
 } from 'react';
 import {
+  DEFAULT_WORKFLOW_NAME,
   hasExampleRun,
-  isMainSessionStep,
-  resolveOutputStep,
   type AgentSystem,
   type WorkflowStep,
 } from '../core/schema.ts';
+import { analyzeGraph, stepReceivesWinnerOnly } from '../core/graph.ts';
 import {
   flowInputs,
   flowLayout,
@@ -30,13 +30,17 @@ import {
   resolveComponent,
   resolveRailItemId,
   stepIconKind,
+  stepPatternSummary,
   suggestedRailItemsFor,
   type RailItemId,
+  type StepPatternMeta,
 } from '../core/components.ts';
-import { estimateCalls, type PlatformFinding } from '../core/platforms.ts';
+import { estimateCalls } from '../core/platforms.ts';
+import type { Diagnostic } from '../core/diagnostics.ts';
 import { alsoStepNote } from './ChecksChip.tsx';
 import {
   AgentIcon,
+  BranchIcon,
   CopyIcon,
   ExampleIcon,
   PencilIcon,
@@ -45,13 +49,22 @@ import {
   TrashIcon,
 } from './icons.tsx';
 
+export { stepPatternSummary, type StepPatternMeta };
+
 type Box = { x: number; y: number; w: number; h: number };
 type Geometry = { width: number; height: number; cards: Record<string, Box> };
 type Point = [number, number];
 
-/** Where a step can be placed: before row 1, between two steps, after a step, or at the end. */
-type InsertTarget = { fromId: string; toId: string } | { afterId: string } | 'start' | 'end';
-type OpenMenu = { target: InsertTarget; x: number; y: number };
+/** Where a step can be placed: before row 1, between two steps, after a step, beside a sibling, or at the end. */
+type InsertTarget =
+  { fromId: string; toId: string } | { afterId: string } | { branchOfId: string } | 'start' | 'end';
+type OpenMenu = {
+  target: InsertTarget;
+  x: number;
+  y: number;
+  flipUp?: boolean;
+  maxHeight?: number;
+};
 
 const WIDE_MIN_WIDTH = 560;
 const SLATE_WIRE = '#6e847c';
@@ -65,118 +78,18 @@ export const STEP_DRAG_TYPE = 'application/x-agent-systems-step';
 const INPUT_NODE = '$inputs';
 const OUTPUT_NODE = '$output';
 
-export interface StepPatternMeta {
-  actorKind: 'agent' | 'human';
-  actorCount: string;
-  actorTitle: string;
-  config: string;
-}
-
-/** Structured organizational mechanism metadata for the left Pattern pane of a step card. */
-export function stepPatternSummary(step: WorkflowStep): StepPatternMeta {
-  switch (step.kind) {
-    case 'single':
-      if (isMainSessionStep(step)) {
-        return {
-          actorKind: 'agent',
-          actorCount: '1',
-          actorTitle: '1 agent in main session',
-          config: 'main session',
-        };
-      }
-      if (step.outputMode === 'split') {
-        return {
-          actorKind: 'agent',
-          actorCount: '1',
-          actorTitle: '1 fresh agent',
-          config:
-            step.splitCap === false
-              ? `${step.itemCount ?? 5} parts`
-              : `up to ${step.itemCount ?? 5} parts`,
-        };
-      }
-      if (step.outputMode === 'unusual') {
-        return {
-          actorKind: 'agent',
-          actorCount: '1',
-          actorTitle: '1 fresh agent',
-          config: `${step.itemCount ?? 5} options`,
-        };
-      }
-      if (step.outputMode === 'combine') {
-        return {
-          actorKind: 'agent',
-          actorCount: '1',
-          actorTitle: '1 fresh agent',
-          config: 'keeps disagreements',
-        };
-      }
-      return {
-        actorKind: 'agent',
-        actorCount: '1',
-        actorTitle: '1 fresh agent',
-        config: 'fresh context',
-      };
-    case 'parallel':
-      return {
-        actorKind: 'agent',
-        actorCount: String(step.members),
-        actorTitle: `${step.members} isolated agents`,
-        config: step.roles?.length ? `${step.roles.length} angles · isolated` : 'isolated',
-      };
-    case 'map':
-      return {
-        actorKind: 'agent',
-        actorCount: '1/item',
-        actorTitle: `1 isolated agent per item (up to ${step.maxItems ?? 8})`,
-        config: `≤ ${step.maxItems ?? 8} · isolated`,
-      };
-    case 'team':
-      return {
-        actorKind: 'agent',
-        actorCount: String(step.members),
-        actorTitle: `${step.members} teammates across ${step.rounds} rounds`,
-        config: step.roles?.length
-          ? `${step.roles.length} roles · blind R1 → R${step.rounds}`
-          : `blind R1 → R${step.rounds}`,
-      };
-    case 'choose': {
-      const keep = step.keepCount ?? 1;
-      return {
-        actorKind: 'agent',
-        actorCount: '1',
-        actorTitle: '1 fresh selector agent',
-        config: keep > 1 ? `top ${keep} only` : 'winner only',
-      };
-    }
-    case 'human':
-      return {
-        actorKind: 'human',
-        actorCount: 'You',
-        actorTitle: 'Human checkpoint (0 agents)',
-        config: 'pauses chat',
-      };
-    case 'check': {
-      const n = step.evaluators ?? 1;
-      const retries = step.retry?.maxRetries;
-      const retryPhrase = retries ? `max ${retries} ${retries === 1 ? 'retry' : 'retries'}` : '';
-      const base = step.strategy === 'counterfactual' ? 'flipped probes' : 'uninvolved';
-      return {
-        actorKind: 'agent',
-        actorCount: n > 1 ? `${n} judges` : '1 judge',
-        actorTitle: `${n} uninvolved ${n === 1 ? 'reviewer' : 'reviewers'}`,
-        config: retryPhrase || base,
-      };
-    }
-  }
-}
-
-function topFinding(findings: PlatformFinding[]): PlatformFinding | undefined {
+function topDiagnostic(diagnostics: Diagnostic[]): Diagnostic | undefined {
   return (
-    findings.find((f) => f.severity === 'hard') ??
-    findings.find((f) => f.severity === 'warning') ??
-    findings[0]
+    diagnostics.find((d) => d.severity === 'error') ??
+    diagnostics.find((d) => d.severity === 'warning') ??
+    diagnostics[0]
   );
+}
+
+function findingSeverityClass(severity: Diagnostic['severity']): string {
+  if (severity === 'error') return 'sev-hard';
+  if (severity === 'warning') return 'sev-warning';
+  return 'sev-info';
 }
 
 /** An SVG path through `points` with rounded corners. */
@@ -208,6 +121,8 @@ type DrawnEdge = {
   d: string;
   /** Midpoint of the connection, for its label and its insert button. */
   mid: Point;
+  /** True when a converging `next` wire slopes down-and-right so its label stays outside the V. */
+  labelLeft?: boolean;
 };
 
 function sameGeometry(a: Geometry, b: Geometry): boolean {
@@ -228,11 +143,17 @@ function sameGeometry(a: Geometry, b: Geometry): boolean {
  */
 export function StepTypeMenu({
   afterStep,
+  openSinkCount = 1,
+  maxHeight,
   onPick,
   onClose,
 }: {
   /** The step directly preceding this insert point, used for artifact-driven suggestions. */
   afterStep?: WorkflowStep;
+  /** Number of open sink branches when appending at the end (2+ leads with Converge patterns). */
+  openSinkCount?: number;
+  /** Optional viewport-clamped height when the menu flips upward on shorter screens. */
+  maxHeight?: number;
   onPick: (itemId: RailItemId) => void;
   onClose: () => void;
 }) {
@@ -243,9 +164,12 @@ export function StepTypeMenu({
     node?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
     const scroller = node?.closest<HTMLElement>('.flow-scroll');
     if (node && scroller && getComputedStyle(node.parentElement ?? node).position !== 'fixed') {
-      const overflow =
-        node.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
-      if (overflow > 0) scroller.scrollTop += overflow + 12;
+      const rect = node.getBoundingClientRect();
+      const scrollerRect = scroller.getBoundingClientRect();
+      const bottomOverflow = rect.bottom - scrollerRect.bottom;
+      const topOverflow = scrollerRect.top - rect.top;
+      if (bottomOverflow > 0) scroller.scrollTop += bottomOverflow + 12;
+      else if (topOverflow > 0) scroller.scrollTop -= topOverflow + 12;
     }
     const onPointerDown = (event: MouseEvent) => {
       if (node && !node.contains(event.target as Node)) onClose();
@@ -254,12 +178,16 @@ export function StepTypeMenu({
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [onClose]);
 
-  const suggested = useMemo(() => suggestedRailItemsFor(afterStep), [afterStep]);
+  const suggested = useMemo(
+    () => suggestedRailItemsFor(afterStep, openSinkCount),
+    [afterStep, openSinkCount],
+  );
 
   return (
     <div
       ref={ref}
       className="step-menu"
+      style={maxHeight ? { maxHeight } : undefined}
       role="dialog"
       aria-label="Add a step"
       onKeyDown={(event) => {
@@ -321,8 +249,9 @@ export function StepTypeMenu({
 export function Flow({
   system,
   selectedId = '',
-  findingsByStep = {},
-  alsoFindingsByStep = {},
+  diagnosticsByStep = {},
+  alsoDiagnosticsByStep = {},
+  primarySupportsSubagents = true,
   inputsSelected = false,
   outputSelected = false,
   heldItem = '',
@@ -336,15 +265,18 @@ export function Flow({
   onPrepend,
   onInsert,
   onInsertAfter,
+  onBranch,
   onAppend,
   onDuplicate,
   onDelete,
 }: {
   system: AgentSystem;
   selectedId?: string;
-  findingsByStep?: Record<string, PlatformFinding[]>;
+  diagnosticsByStep?: Record<string, Diagnostic[]>;
   /** Problems on the other platforms the author checks, named under the chosen platform's. */
-  alsoFindingsByStep?: Record<string, PlatformFinding[]>;
+  alsoDiagnosticsByStep?: Record<string, Diagnostic[]>;
+  /** Whether the selected primary platform supports isolated subagents (gates boundary pills). */
+  primarySupportsSubagents?: boolean;
   /** True while the right panel shows the workflow's inputs. */
   inputsSelected?: boolean;
   /** True while the right panel shows the workflow's output. */
@@ -368,22 +300,18 @@ export function Flow({
   onPrepend?: (itemId: RailItemId) => void;
   onInsert?: (itemId: RailItemId, fromId: string, toId: string) => void;
   onInsertAfter?: (itemId: RailItemId, afterId: string) => void;
+  onBranch?: (itemId: RailItemId, siblingId: string) => void;
   onAppend?: (itemId: RailItemId) => void;
   onDuplicate?: (id: string) => void;
   onDelete?: (id: string) => void;
 }) {
+  const graph = useMemo(() => analyzeGraph(system), [system]);
   const layout = useMemo(() => flowLayout(system), [system]);
   const inputs = useMemo(() => flowInputs(system, layout), [system, layout]);
   const output = useMemo(() => flowOutput(system, layout), [system, layout]);
-  const stepById = useMemo(() => new Map(system.steps.map((s) => [s.id, s])), [system.steps]);
-  const outputId = useMemo(() => resolveOutputStep(system)?.id, [system]);
-  const readIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const step of system.steps) {
-      for (const ref of step.inputs) if (!ref.startsWith('$input:')) ids.add(ref);
-    }
-    return ids;
-  }, [system.steps]);
+  const stepById = graph.stepById;
+  const outputId = graph.outputStep?.id;
+  const readIds = graph.readIds;
   const markerId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -481,7 +409,12 @@ export function Flow({
           Math.abs(scx - tcx) < 1
             ? `M ${scx} ${sy} L ${tcx} ${ty}`
             : `M ${scx} ${sy} C ${scx} ${midY}, ${tcx} ${midY}, ${tcx} ${ty}`;
-        result.push({ edge, d, mid: [(scx + tcx) / 2, midY] });
+        result.push({
+          edge,
+          d,
+          mid: [(scx + tcx) / 2, midY],
+          labelLeft: scx < tcx - 24,
+        });
         continue;
       }
 
@@ -586,6 +519,7 @@ export function Flow({
     if (target === 'start') onPrepend?.(itemId);
     else if (target === 'end') onAppend?.(itemId);
     else if ('afterId' in target) onInsertAfter?.(itemId, target.afterId);
+    else if ('branchOfId' in target) onBranch?.(itemId, target.branchOfId);
     else onInsert?.(itemId, target.fromId, target.toId);
   };
 
@@ -612,10 +546,21 @@ export function Flow({
     if (!menu) return undefined;
     const target = menu.target;
     if (target === 'start') return undefined;
-    if (target === 'end') return resolveOutputStep(system);
+    if (target === 'end') return graph.outputStep;
     if ('afterId' in target) return stepById.get(target.afterId);
+    if ('branchOfId' in target) {
+      const sibling = stepById.get(target.branchOfId);
+      const upstreamSteps = sibling?.inputs.filter((ref) => !ref.startsWith('$input:')) ?? [];
+      return upstreamSteps.length === 1 ? stepById.get(upstreamSteps[0]) : undefined;
+    }
     return stepById.get(target.fromId);
-  }, [menu, system, stepById]);
+  }, [menu, graph.outputStep, stepById]);
+
+  const menuOpenSinkCount = useMemo(() => {
+    if (!menu || menu.target !== 'end') return 1;
+    if (graph.finalRowSinks.length >= 2) return graph.finalRowSinks.length;
+    return Math.max(1, graph.sinks.length);
+  }, [menu, graph.finalRowSinks.length, graph.sinks.length]);
 
   const dropSlot = (key: string, target: InsertTarget) => ({
     onDragOver: (event: DragEvent<HTMLElement>) => {
@@ -670,19 +615,53 @@ export function Flow({
     };
   }, [geometry, layout.rows]);
 
+  const openMenuAt = useCallback(
+    (target: InsertTarget, x: number, belowY: number, aboveY: number) => {
+      const origin = containerRef.current?.getBoundingClientRect();
+      const scroller = containerRef.current
+        ?.closest<HTMLElement>('.flow-scroll')
+        ?.getBoundingClientRect();
+      if (origin && scroller && typeof window !== 'undefined' && window.innerWidth > 760) {
+        const spaceBelow = scroller.bottom - (origin.top + belowY) - 8;
+        const spaceAbove = origin.top + aboveY - scroller.top - 8;
+        if (spaceBelow < 380 && spaceAbove > spaceBelow) {
+          setMenu({
+            target,
+            x,
+            y: aboveY,
+            flipUp: true,
+            maxHeight: Math.max(220, Math.min(560, Math.floor(spaceAbove))),
+          });
+          return;
+        }
+      }
+      setMenu({ target, x, y: belowY });
+    },
+    [],
+  );
+
+  const incomingNextByStep = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const edge of layout.edges) {
+      if (edge.kind === 'next') counts[edge.to] = (counts[edge.to] ?? 0) + 1;
+    }
+    return counts;
+  }, [layout.edges]);
+
   const menuWidth = Math.min(312, Math.max(248, geometry.width - 16));
-  const menuStyle = menu
+  const menuStyle: CSSProperties | undefined = menu
     ? {
         width: menuWidth,
         left: Math.max(8, Math.min(menu.x - menuWidth / 2, geometry.width - menuWidth - 8)),
         top: menu.y,
+        ...(menu.flipUp ? { transform: 'translateY(-100%)' } : {}),
       }
     : undefined;
 
   const calls = useMemo(() => estimateCalls(system), [system]);
   const hasDescription = Boolean(system.description.trim());
   const hasExample = Boolean(onShowExample && hasExampleRun(system));
-  const showBrief = hasDescription || system.steps.length > 0 || hasExample;
+  const workflowTitle = system.name || DEFAULT_WORKFLOW_NAME;
   const runsLabel =
     calls.baseCalls === 0 && calls.maxCallsWithRetries === 0
       ? '0 agent runs'
@@ -696,68 +675,6 @@ export function Flow({
       className={'flow flow-edit' + (wide ? ' flow-wide' : '') + (heldItem ? ' is-placing' : '')}
       style={{ paddingLeft: padLeft, paddingRight: padRight }}
     >
-      {showBrief && (
-        <section
-          className={'flow-brief' + (!hasDescription && !hasExample ? ' is-compact' : '')}
-          aria-label="Workflow overview"
-        >
-          {hasDescription && (
-            <button
-              type="button"
-              className="flow-about"
-              title="Edit the description in Workflow details"
-              onClick={() => onShowDetails?.()}
-            >
-              <span className="flow-about-text">{system.description}</span>
-              <span className="flow-about-edit" aria-hidden="true">
-                <PencilIcon size={13} />
-              </span>
-            </button>
-          )}
-          <div className="flow-brief-bar">
-            <div className="flow-brief-meta">
-              {system.steps.length > 0 && (
-                <>
-                  <span className="flow-brief-stat">
-                    {system.steps.length} {system.steps.length === 1 ? 'step' : 'steps'}
-                  </span>
-                  <span className="flow-brief-sep" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="flow-brief-stat">
-                    <AgentIcon size={13} />
-                    <span>{runsLabel}</span>
-                  </span>
-                </>
-              )}
-              {!hasDescription && onShowDetails && (
-                <>
-                  {system.steps.length > 0 && (
-                    <span className="flow-brief-sep" aria-hidden="true">
-                      ·
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="flow-brief-add-desc"
-                    onClick={() => onShowDetails()}
-                  >
-                    + Add description
-                  </button>
-                </>
-              )}
-            </div>
-            {hasExample && (
-              <div className="flow-brief-actions">
-                <button type="button" className="small flow-example-btn" onClick={onShowExample}>
-                  <ExampleIcon size={13} />
-                  <span>See example output</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
       <svg className="flow-wires" width={geometry.width} height={geometry.height} aria-hidden>
         <defs>
           {[
@@ -810,36 +727,114 @@ export function Flow({
 
       <div className="flow-rows" style={{ gap: rowGap }}>
         <div className="flow-row">
-          <div
-            ref={(node) => {
-              if (node) cardRefs.current.set(INPUT_NODE, node);
-              else cardRefs.current.delete(INPUT_NODE);
-            }}
-            className={'flow-input' + (inputsSelected ? ' selected' : '')}
-          >
-            <button
-              type="button"
-              className="flow-input-main"
-              aria-pressed={inputsSelected}
-              onClick={() => onSelectInputs?.()}
-            >
-              <span className="flow-input-label">
-                {inputs.lines.length === 1 ? 'Input' : 'Inputs'}
-              </span>
-              <span className="flow-input-lines">
-                {inputs.lines.map((line) => (
-                  <span key={line.id} className="flow-input-line">
-                    {line.name}
-                    {line.shared ? (
-                      <span className="flow-input-note"> · given to every step</span>
-                    ) : isCheckerOnlyInput(system, line.id) ? (
-                      <span className="flow-input-note"> · supplied to checker</span>
-                    ) : null}
+          <section className="flow-brief" aria-label="Workflow overview">
+            <div className="flow-brief-top">
+              <div className="flow-brief-head">
+                <h2 className="flow-brief-title">
+                  {onShowDetails ? (
+                    <button
+                      type="button"
+                      className="flow-brief-title-btn"
+                      title="Edit workflow details"
+                      onClick={() => onShowDetails()}
+                    >
+                      <span>{workflowTitle}</span>
+                      {!hasDescription && (
+                        <span className="flow-about-edit" aria-hidden="true">
+                          <PencilIcon size={13} />
+                        </span>
+                      )}
+                    </button>
+                  ) : (
+                    workflowTitle
+                  )}
+                </h2>
+                {hasExample && (
+                  <button type="button" className="small flow-example-btn" onClick={onShowExample}>
+                    <ExampleIcon size={13} />
+                    <span>See example output</span>
+                  </button>
+                )}
+              </div>
+              {hasDescription && (
+                <button
+                  type="button"
+                  className="flow-about"
+                  title="Edit the description in Workflow details"
+                  onClick={() => onShowDetails?.()}
+                >
+                  <span className="flow-about-text">{system.description}</span>
+                  <span className="flow-about-edit" aria-hidden="true">
+                    <PencilIcon size={13} />
                   </span>
-                ))}
-              </span>
-            </button>
-          </div>
+                </button>
+              )}
+              {(system.steps.length > 0 || (!hasDescription && onShowDetails)) && (
+                <div className="flow-brief-meta">
+                  {system.steps.length > 0 && (
+                    <>
+                      <span className="flow-brief-stat">
+                        {system.steps.length} {system.steps.length === 1 ? 'step' : 'steps'}
+                      </span>
+                      <span className="flow-brief-sep" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="flow-brief-stat">
+                        <AgentIcon size={13} />
+                        <span>{runsLabel}</span>
+                      </span>
+                    </>
+                  )}
+                  {!hasDescription && onShowDetails && (
+                    <>
+                      {system.steps.length > 0 && (
+                        <span className="flow-brief-sep" aria-hidden="true">
+                          ·
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="flow-brief-add-desc"
+                        onClick={() => onShowDetails()}
+                      >
+                        + Add description
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+            <div
+              ref={(node) => {
+                if (node) cardRefs.current.set(INPUT_NODE, node);
+                else cardRefs.current.delete(INPUT_NODE);
+              }}
+              className={'flow-input' + (inputsSelected ? ' selected' : '')}
+            >
+              <button
+                type="button"
+                className="flow-input-main"
+                aria-pressed={inputsSelected}
+                onClick={() => onSelectInputs?.()}
+              >
+                <span className="flow-input-label">
+                  {inputs.lines.length === 1 ? 'Input' : 'Inputs'}
+                </span>
+                <span className="flow-input-lines">
+                  {inputs.lines.map((line) => (
+                    <span key={line.id} className="flow-input-line">
+                      {line.name}
+                      {line.shared ? (
+                        <span className="flow-input-note"> · given to every step</span>
+                      ) : isCheckerOnlyInput(system, line.id) ? (
+                        <span className="flow-input-note"> · supplied to checker</span>
+                      ) : null}
+                    </span>
+                  ))}
+                </span>
+              </button>
+            </div>
+          </section>
         </div>
         {layout.rows.map((row, rowIndex) => (
           <div key={rowIndex} className="flow-row">
@@ -847,13 +842,18 @@ export function Flow({
               const step = stepById.get(id);
               if (!step) return null;
               const comp = resolveComponent(step);
-              const findings = findingsByStep[id] ?? [];
-              const finding = topFinding(findings);
-              const alsoNote = alsoStepNote(alsoFindingsByStep[id] ?? []);
+              const cardDiagnostics = (diagnosticsByStep[id] ?? []).filter(
+                (d) => d.code !== 'unconsumed-output',
+              );
+              const finding = topDiagnostic(cardDiagnostics);
+              const alsoNote = alsoStepNote(alsoDiagnosticsByStep[id] ?? []);
               const selected = selectedId === id;
               const patternMeta = stepPatternSummary(step);
               const iconKind = stepIconKind(step);
               const extraChips = inputs.chips[id] ?? [];
+              const winnerCue = primarySupportsSubagents
+                ? stepReceivesWinnerOnly(system, step)
+                : undefined;
               return (
                 <div
                   key={id}
@@ -879,26 +879,26 @@ export function Flow({
                     onClick={() => onSelect?.(id)}
                   >
                     <span className="flow-card-pattern">
-                      <span className="flow-pattern-head">
-                        <span className="flow-sym" data-icon={iconKind} aria-hidden="true">
-                          <TopologyIcon kind={iconKind} size={22} />
-                        </span>
-                        <span className="flow-step-num" aria-label={`Step ${layout.numberOf[id]}`}>
-                          {layout.numberOf[id]}
-                        </span>
+                      <span className="flow-sym" data-icon={iconKind} aria-hidden="true">
+                        <TopologyIcon kind={iconKind} size={18} />
                       </span>
                       <span className="flow-pattern-name">{comp.name}</span>
-                      <span className="flow-pattern-specs">
+                      <span className="flow-pattern-sub">
                         <span className="flow-agent-badge" title={patternMeta.actorTitle}>
-                          {patternMeta.actorKind === 'human' ? (
-                            <PersonIcon size={12} />
-                          ) : (
-                            <AgentIcon size={12} />
-                          )}
                           <span>{patternMeta.actorCount}</span>
+                          {patternMeta.actorKind === 'human' ? (
+                            <PersonIcon size={11} />
+                          ) : (
+                            <AgentIcon size={11} />
+                          )}
                         </span>
                         {patternMeta.config && (
-                          <span className="flow-pattern-config">{patternMeta.config}</span>
+                          <>
+                            <span className="flow-pattern-sep" aria-hidden="true">
+                              {' · '}
+                            </span>
+                            <span className="flow-pattern-config">{patternMeta.config}</span>
+                          </>
                         )}
                       </span>
                     </span>
@@ -911,22 +911,31 @@ export function Flow({
                       <span className="flow-task">
                         {step.kind === 'check' ? step.criterion || step.task || '' : step.task}
                       </span>
-                      {extraChips.length > 0 && (
+                      {(extraChips.length > 0 || winnerCue) && (
                         <span className="flow-chips">
                           {extraChips.map((name) => (
                             <span key={name} className="flow-chip">
                               + {name}
                             </span>
                           ))}
+                          {winnerCue && (
+                            <span className="boundary-pill">
+                              {winnerCue.keepCount > 1
+                                ? `top ${winnerCue.keepCount} only`
+                                : 'winner only'}
+                            </span>
+                          )}
                         </span>
                       )}
                       {outputId !== id && !readIds.has(id) && (
                         <span className="flow-unread">Nothing reads this step’s output yet</span>
                       )}
                       {finding && (
-                        <span className={`flow-finding sev-${finding.severity}`}>
+                        <span className={`flow-finding ${findingSeverityClass(finding.severity)}`}>
                           {finding.short}
-                          {findings.length > 1 ? ` (+${findings.length - 1} more)` : ''}
+                          {cardDiagnostics.length > 1
+                            ? ` (+${cardDiagnostics.length - 1} more)`
+                            : ''}
                         </span>
                       )}
                       {alsoNote && (
@@ -937,7 +946,33 @@ export function Flow({
                     </span>
                   </button>
                   {selected && (
-                    <div className="flow-card-actions">
+                    <div
+                      className={
+                        'flow-card-actions' +
+                        ((incomingNextByStep[id] ?? 0) >= 2 ? ' is-fan-in' : '')
+                      }
+                    >
+                      {onBranch && (
+                        <button
+                          type="button"
+                          className="small flow-action-btn"
+                          title="Add a parallel branch beside this step"
+                          onClick={(event) => {
+                            const origin = containerRef.current?.getBoundingClientRect();
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            if (!origin) return;
+                            openMenuAt(
+                              { branchOfId: id },
+                              rect.left - origin.left + rect.width / 2,
+                              rect.bottom - origin.top + 6,
+                              rect.top - origin.top - 6,
+                            );
+                          }}
+                        >
+                          <BranchIcon size={12} />
+                          <span>Branch</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="small flow-action-btn"
@@ -964,89 +999,146 @@ export function Flow({
       </div>
 
       {startDrop && (
-        <button
-          type="button"
-          className={'flow-drop-pill flow-drop-start' + (dropKey === 'start' ? ' drop-over' : '')}
-          data-drop-slot="start"
-          data-slot=""
-          aria-label="Insert a step at the start"
-          style={{ left: startDrop.x, top: startDrop.y, width: startDrop.w }}
-          {...dropSlot('start', 'start')}
-          onClick={(event) => slotClick('start', event.detail === 0)}
-        >
-          + {heldItem ? 'Place' : 'Drop'} here as first step
-        </button>
+        <>
+          <div className="flow-cap-zone" style={{ left: startDrop.x, top: startDrop.y }}>
+            <button
+              type="button"
+              className="flow-cap-insert"
+              aria-label="Insert a step before the first step"
+              title="Insert a step here"
+              onClick={() => openMenuAt('start', startDrop.x, startDrop.y + 18, startDrop.y - 18)}
+            >
+              +
+            </button>
+          </div>
+          <button
+            type="button"
+            className={'flow-drop-pill flow-drop-start' + (dropKey === 'start' ? ' drop-over' : '')}
+            data-drop-slot="start"
+            data-slot=""
+            aria-label="Insert a step at the start"
+            style={{ left: startDrop.x, top: startDrop.y, width: startDrop.w }}
+            {...dropSlot('start', 'start')}
+            onClick={(event) => slotClick('start', event.detail === 0)}
+          >
+            + {heldItem ? 'Place' : 'Drop'} here as first step
+          </button>
+        </>
       )}
 
-      {drawn.map(({ edge, mid }) => {
-        if (edge.kind === 'next') {
-          const dropW = Math.min(
-            260,
-            Math.max(110, Math.round((geometry.cards[edge.to]?.w ?? 260) - 20)),
-          );
-          return (
-            <div key={edge.id} className="flow-edge-zone" style={{ left: mid[0], top: mid[1] }}>
-              {edge.label && (
-                <span
-                  className={
-                    'flow-label flow-label-next' + (flash?.edges.includes(edge.id) ? ' flash' : '')
+      {(() => {
+        // De-collide identical fan-out `next` labels when siblings sit close horizontally, and
+        // stagger parallel gutter labels by lane so adjacent lanes never stack on the same Y.
+        const hiddenNextLabels = new Set<string>();
+        const nextByBand = new Map<string, DrawnEdge[]>();
+        for (const item of drawn) {
+          if (item.edge.kind !== 'next' || !item.edge.label) continue;
+          const bandKey = `${layout.rowOf[item.edge.from] ?? 0}:${layout.rowOf[item.edge.to] ?? 0}`;
+          const list = nextByBand.get(bandKey) ?? [];
+          list.push(item);
+          nextByBand.set(bandKey, list);
+        }
+        for (const band of nextByBand.values()) {
+          band.sort((a, b) => a.mid[0] - b.mid[0]);
+          for (let i = 1; i < band.length; i++) {
+            const prev = band[i - 1];
+            const curr = band[i];
+            if (
+              prev.edge.from === curr.edge.from &&
+              prev.edge.label === curr.edge.label &&
+              Math.abs(curr.mid[0] - prev.mid[0]) < 130
+            ) {
+              hiddenNextLabels.add(curr.edge.id);
+            }
+          }
+        }
+
+        return drawn.map(({ edge, mid, labelLeft }) => {
+          if (edge.kind === 'next') {
+            const dropW = Math.min(
+              260,
+              Math.max(110, Math.round((geometry.cards[edge.to]?.w ?? 260) - 20)),
+            );
+            return (
+              <div key={edge.id} className="flow-edge-zone" style={{ left: mid[0], top: mid[1] }}>
+                {edge.label && !hiddenNextLabels.has(edge.id) && (
+                  <span
+                    className={
+                      'flow-label flow-label-next' +
+                      (labelLeft ? ' flow-label-left' : '') +
+                      (flash?.edges.includes(edge.id) ? ' flash' : '')
+                    }
+                  >
+                    {edge.label}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className={'flow-insert' + (dropKey === edge.id ? ' drop-over' : '')}
+                  data-slot=""
+                  {...dropSlot(edge.id, { fromId: edge.from, toId: edge.to })}
+                  style={{ '--drop-w': `${dropW}px` } as CSSProperties}
+                  aria-label={`Insert a step between ${stepById.get(edge.from)?.name} and ${stepById.get(edge.to)?.name}`}
+                  title={heldItem ? 'Place the step here' : 'Insert a step here'}
+                  onClick={(event) =>
+                    slotClick({ fromId: edge.from, toId: edge.to }, event.detail === 0, () =>
+                      openMenuAt(
+                        { fromId: edge.from, toId: edge.to },
+                        mid[0],
+                        mid[1] + 18,
+                        mid[1] - 18,
+                      ),
+                    )
                   }
                 >
-                  {edge.label}
-                </span>
-              )}
-              <button
-                type="button"
-                className={'flow-insert' + (dropKey === edge.id ? ' drop-over' : '')}
-                data-slot=""
-                {...dropSlot(edge.id, { fromId: edge.from, toId: edge.to })}
-                style={{ '--drop-w': `${dropW}px` } as CSSProperties}
-                aria-label={`Insert a step between ${stepById.get(edge.from)?.name} and ${stepById.get(edge.to)?.name}`}
-                title={heldItem ? 'Place the step here' : 'Insert a step here'}
-                onClick={(event) =>
-                  slotClick({ fromId: edge.from, toId: edge.to }, event.detail === 0, () =>
-                    setMenu({
-                      target: { fromId: edge.from, toId: edge.to },
-                      x: mid[0],
-                      y: mid[1] + 18,
-                    }),
-                  )
-                }
-              >
-                +
-              </button>
-            </div>
+                  +
+                </button>
+              </div>
+            );
+          }
+          if (!wide || !edge.label) return null;
+          return (
+            <span
+              key={edge.id}
+              className={
+                'flow-label flow-label-gutter' +
+                (edge.kind === 'retry' ? ' retry' : '') +
+                (flash?.edges.includes(edge.id) ? ' flash' : '')
+              }
+              style={{ left: mid[0], top: mid[1] + edge.lane * 26 }}
+            >
+              {edge.label}
+            </span>
           );
-        }
-        if (!wide || !edge.label) return null;
-        return (
-          <span
-            key={edge.id}
-            className={
-              'flow-label flow-label-gutter' +
-              (edge.kind === 'retry' ? ' retry' : '') +
-              (flash?.edges.includes(edge.id) ? ' flash' : '')
-            }
-            style={{ left: mid[0], top: mid[1] }}
-          >
-            {edge.label}
-          </span>
-        );
-      })}
+        });
+      })()}
 
       {endDrop && (
-        <button
-          type="button"
-          className={'flow-drop-pill flow-drop-end' + (dropKey === 'end' ? ' drop-over' : '')}
-          data-drop-slot="end"
-          data-slot=""
-          aria-label="Add a step at the end"
-          style={{ left: endDrop.x, top: endDrop.y, width: endDrop.w }}
-          {...dropSlot('end', 'end')}
-          onClick={(event) => slotClick('end', event.detail === 0)}
-        >
-          + {heldItem ? 'Place' : 'Drop'} here as last step
-        </button>
+        <>
+          <div className="flow-cap-zone" style={{ left: endDrop.x, top: endDrop.y }}>
+            <button
+              type="button"
+              className="flow-cap-insert"
+              aria-label="Add a step before the output"
+              title="Add a step here"
+              onClick={() => openMenuAt('end', endDrop.x, endDrop.y + 18, endDrop.y - 18)}
+            >
+              +
+            </button>
+          </div>
+          <button
+            type="button"
+            className={'flow-drop-pill flow-drop-end' + (dropKey === 'end' ? ' drop-over' : '')}
+            data-drop-slot="end"
+            data-slot=""
+            aria-label="Add a step at the end"
+            style={{ left: endDrop.x, top: endDrop.y, width: endDrop.w }}
+            {...dropSlot('end', 'end')}
+            onClick={(event) => slotClick('end', event.detail === 0)}
+          >
+            + {heldItem ? 'Place' : 'Drop'} here as last step
+          </button>
+        </>
       )}
 
       <div
@@ -1064,11 +1156,12 @@ export function Flow({
             const origin = containerRef.current?.getBoundingClientRect();
             const rect = event.currentTarget.getBoundingClientRect();
             if (!origin) return;
-            setMenu({
-              target: 'end',
-              x: rect.left - origin.left + rect.width / 2,
-              y: rect.bottom - origin.top + 6,
-            });
+            openMenuAt(
+              'end',
+              rect.left - origin.left + rect.width / 2,
+              rect.bottom - origin.top + 6,
+              rect.top - origin.top - 6,
+            );
           }}
         >
           + Add step
@@ -1108,6 +1201,8 @@ export function Flow({
         <div className="step-menu-anchor" style={menuStyle}>
           <StepTypeMenu
             afterStep={menuAfterStep}
+            openSinkCount={menuOpenSinkCount}
+            maxHeight={menu.maxHeight}
             onPick={pick}
             onClose={() => setMenu(undefined)}
           />

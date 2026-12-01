@@ -1,3 +1,4 @@
+import { useState, type FocusEvent, type MouseEvent } from 'react';
 import {
   COMPONENT_ROLES,
   COMPONENT_ROLE_LABELS,
@@ -20,6 +21,7 @@ export function Palette({
   onPick,
   onDragStart,
   disabled = false,
+  isEmpty = false,
 }: {
   /** The rail item currently picked up and waiting for a slot, if any. */
   held?: RailItemId | '';
@@ -29,12 +31,29 @@ export function Palette({
   onDragStart?: () => void;
   /** Set when there is no workflow on screen to add a step to. */
   disabled?: boolean;
+  /** True when the current workflow has no steps yet (a single click adds immediately). */
+  isEmpty?: boolean;
 }) {
+  const [tipPos, setTipPos] = useState<{ id: string; top: number; left: number } | null>(null);
+
+  const showTip = (id: string, target: HTMLElement) => {
+    const rect = target.getBoundingClientRect();
+    const maxTop = typeof window !== 'undefined' ? window.innerHeight - 130 : rect.top;
+    setTipPos({
+      id,
+      top: Math.max(8, Math.min(rect.top - 2, maxTop)),
+      left: rect.right + 10,
+    });
+  };
+
+  const clearTip = (id: string) => setTipPos((current) => (current?.id === id ? null : current));
+
   return (
     <nav
       className={'palette' + (held ? ' is-holding' : '')}
       aria-labelledby="palette-title"
       inert={disabled}
+      onScroll={() => setTipPos(null)}
     >
       <div className="palette-head">
         <h2 id="palette-title" className="palette-title">
@@ -52,7 +71,16 @@ export function Palette({
               const tipId = `palette-tip-${item.id}`;
               const isHeld = held === item.id;
               return (
-                <div key={item.id} className="palette-item">
+                <div
+                  key={item.id}
+                  className="palette-item"
+                  onMouseEnter={(e: MouseEvent<HTMLDivElement>) =>
+                    showTip(item.id, e.currentTarget)
+                  }
+                  onMouseLeave={() => clearTip(item.id)}
+                  onFocus={(e: FocusEvent<HTMLDivElement>) => showTip(item.id, e.currentTarget)}
+                  onBlur={() => clearTip(item.id)}
+                >
                   <button
                     type="button"
                     className={'palette-btn' + (isHeld ? ' held' : '')}
@@ -70,6 +98,7 @@ export function Palette({
                       event.dataTransfer.effectAllowed = 'copy';
                       // Lets the flow reveal wide drop zones while a component is in the air.
                       document.body.dataset.dragStep = item.id;
+                      setTipPos(null);
                       onDragStart?.();
                     }}
                     onDragEnd={() => {
@@ -89,10 +118,21 @@ export function Palette({
                       <GripIcon size={12} />
                     </span>
                   </button>
-                  <div id={tipId} role="tooltip" className="palette-tip">
+                  <div
+                    id={tipId}
+                    role="tooltip"
+                    className="palette-tip"
+                    style={
+                      tipPos?.id === item.id
+                        ? { position: 'fixed', top: tipPos.top, left: tipPos.left }
+                        : undefined
+                    }
+                  >
                     {item.useWhen}{' '}
                     <span className="palette-tip-action">
-                      Click to pick up, or drag into the flow.
+                      {isEmpty
+                        ? 'Click to add as first step.'
+                        : 'Click to pick up, or drag into the flow.'}
                     </span>
                   </div>
                 </div>

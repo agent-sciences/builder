@@ -16,8 +16,10 @@ import {
   PLATFORM_ORDER,
   PRACTICAL_STARTERS,
   RAIL_ITEMS,
+  SHARE_DECOMPRESS_LIMIT_BYTES,
   STARTER_CATALOG,
   STEP_KINDS,
+  analyzeGraph,
   appendStep,
   applyStepExample,
   assessForAuthor,
@@ -27,15 +29,19 @@ import {
   buildGitHubBundle,
   buildMultiWorkflowRepo,
   buildUploadUrl,
+  bytesToBase64Url,
   cleanExampleRun,
   compileCompletePrompt,
   compileReadmeSpec,
   compileShortPrompt,
   compileStepPreview,
   convertStepToComponent,
+  createComponentStep,
   decodeShareFragment,
   deleteStep,
+  deleteStepMutation,
   describePlacement,
+  diagnoseSystem,
   duplicateStep,
   effectiveStepInputs,
   encodeShareFragment,
@@ -47,14 +53,17 @@ import {
   flowOutput,
   followOutputName,
   formatExampleRunDocument,
+  formatMeta,
   hasDefaultWording,
   hasExampleRun,
   insertAfter,
   insertComponent,
   insertStepBetween,
   isCheckerOnlyInput,
+  isExploratoryRetryTarget,
   isMainSessionStep,
   isPublishedStarter,
+  isShareHash,
   isUnmodifiedStarter,
   loadFromGitHub,
   matchOfficialStarter,
@@ -62,29 +71,37 @@ import {
   mergeRepoIndex,
   newBlankSystem,
   nextWorkflowInput,
+  normalizeSystem,
   parseGitHubLocation,
   parseRepoIndexJson,
   parseSystemJson,
   placeholderFindings,
   prependStep,
   railItemsByRole,
+  removeWorkflowInput,
   renderDarkModeSafeSvg,
+  replaceStep,
   repoIndexSchema,
   resolveComponent,
   resolveMapListInput,
   resolveOutputStep,
   resolveRailItemId,
   sameExampleRun,
+  setStepInputs,
+  setWorkflowInputShared,
   stepCalls,
   stepExampleState,
   stepIconKind,
   stepMaxCalls,
+  stepPatternSummary,
   stepReceivesWinnerOnly,
   suggestedRailItemsFor,
   systemPrinciples,
   systemRevision,
+  validateSubdir,
   validateSystem,
   verifyPublishedReadme,
+  withholdSharedInputFromStep,
   wouldCreateCycle,
 } from '../src/core/index.ts';
 import {
@@ -94,11 +111,32 @@ import {
   getLastActiveDraftKey,
   loadDrafts,
   parkStaleDraft,
+  parseDraftSystem,
   setLastActiveDraftKey,
   staleDraftKey,
   starterDraftKey,
   upsertDraft,
 } from '../src/web/drafts.ts';
+import {
+  STORAGE_ALSO_CHECK,
+  STORAGE_PLATFORM,
+  loadAlsoCheck,
+  loadPlatform,
+  saveAlsoCheck,
+  savePlatform,
+} from '../src/web/prefs.ts';
+import {
+  applyWorkflowUndo,
+  commitWorkflowChange,
+  createInitialWorkflowState,
+  flushWorkflowHistoryGroup,
+  openParkedWorkflowEdits,
+  openSourceWorkflowState,
+  resetWorkflowToBase,
+  undoWorkflowReset,
+} from '../src/web/useWorkflowStore.ts';
+import { parseInlineMarkdown, parseSafeMarkdown } from '../src/web/markdown.ts';
+import { main as cliMain } from '../src/cli.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -230,22 +268,42 @@ describe('schema, starters, and share fragments', () => {
     assert.notEqual(findStarter('prover'), findStarter('prover'));
   });
 
-  it('round-trips compact direct Studio share fragments (#s=...)', () => {
+  it('round-trips compressed direct Studio share fragments (#z=...) and legacy #s=...', async () => {
     const story = findStarter('write-a-story');
     assert.ok(story);
-    const url = encodeShareFragment(story, 'https://agent-sciences.github.io/builder/');
-    assert.ok(url.includes('#s='));
-    const decoded = decodeShareFragment(new URL(url).hash);
+    const url = await encodeShareFragment(story, 'https://agent-sciences.github.io/builder/');
+    const hash = new URL(url).hash;
+    assert.ok(hash.startsWith('#z='));
+    assert.equal(isShareHash(hash), true);
+    assert.ok(url.length < 2200, `expected compact #z= URL (<2200 chars), got ${url.length}`);
+    const decoded = await decodeShareFragment(hash);
     assert.equal(systemRevision(decoded), systemRevision(story));
+    assert.equal(hasExampleRun(decoded), false);
+
+    // Backward compatibility: legacy uncompressed #s= links still decode cleanly
+    const { exampleRun: _ex, layout: _lay, ...minimal } = story;
+    const legacyHash = `#s=${bytesToBase64Url(new TextEncoder().encode(JSON.stringify(minimal)))}`;
+    assert.equal(isShareHash(legacyHash), true);
+    const legacyDecoded = await decodeShareFragment(legacyHash);
+    assert.equal(systemRevision(legacyDecoded), systemRevision(story));
 
     // A link cut short or mangled says so in plain words, not in the decoder's
-    const hash = new URL(url).hash;
-    assert.throws(() => decodeShareFragment('#s=%%%'), /incomplete or damaged/);
-    assert.throws(
+    await assert.rejects(() => decodeShareFragment('#s=%%%'), /incomplete or damaged/);
+    await assert.rejects(
       () => decodeShareFragment(hash.slice(0, 40)),
       /incomplete or damaged|not valid JSON/,
     );
     assert.throws(() => parseSystemJson('{"schemaVersion": 3,'), /not valid JSON/);
+
+    // Decompression-bomb guard: a tiny deflated payload expanding past 256 KB is rejected early
+    const bombBytes = new TextEncoder().encode('A'.repeat(SHARE_DECOMPRESS_LIMIT_BYTES + 16_384));
+    const bombStream = new Blob([bombBytes])
+      .stream()
+      .pipeThrough(new CompressionStream('deflate-raw'));
+    const compressedBomb = new Uint8Array(await new Response(bombStream).arrayBuffer());
+    const bombHash = `#z=${bytesToBase64Url(compressedBomb)}`;
+    assert.ok(bombHash.length < 1500, 'bomb payload itself is tiny before inflation');
+    await assert.rejects(() => decodeShareFragment(bombHash), /exceeds the maximum size/);
   });
 
   it('still opens a frozen schema 3 package: the contract with every workflow already on GitHub', async () => {
@@ -1499,7 +1557,7 @@ describe('palette inserts, the input node, and examples', () => {
     assert.equal(blankPrepended.system.steps.length, 1);
   });
 
-  it('packages example runs without changing revisions, keeps them outside README.md, and degrades cleanly in share links', () => {
+  it('packages example runs without changing revisions, keeps them outside README.md, and omits them from compact #z= links', async () => {
     for (const starter of ALL_STARTERS) {
       assert.equal(hasExampleRun(starter), true, `${starter.id} should ship with an example run`);
       const { exampleRun: _ignored, ...withoutExample } = starter;
@@ -1554,10 +1612,15 @@ describe('palette inserts, the input node, and examples', () => {
     assert.equal(plainBundle.exampleRunMd, undefined);
     assert.equal(plainBundle.readme.includes('./example-run.md'), false);
 
-    const compactLink = encodeShareFragment(story, 'https://agent-sciences.github.io/builder/');
-    const compactDecoded = decodeShareFragment(new URL(compactLink).hash);
-    assert.equal(hasExampleRun(compactDecoded), true);
-    assert.equal(compactDecoded.exampleRun?.output, story.exampleRun?.output);
+    const compactLink = await encodeShareFragment(
+      story,
+      'https://agent-sciences.github.io/builder/',
+    );
+    assert.ok(compactLink.includes('#z='));
+    assert.ok(compactLink.length < 2200);
+    const compactDecoded = await decodeShareFragment(new URL(compactLink).hash);
+    assert.equal(hasExampleRun(compactDecoded), false);
+    assert.equal(systemRevision(compactDecoded), systemRevision(story));
 
     const hugeExample = {
       ...story,
@@ -1568,11 +1631,11 @@ describe('palette inserts, the input node, and examples', () => {
         },
       },
     };
-    const fallbackLink = encodeShareFragment(
+    const fallbackLink = await encodeShareFragment(
       hugeExample,
       'https://agent-sciences.github.io/builder/',
     );
-    const fallbackDecoded = decodeShareFragment(new URL(fallbackLink).hash);
+    const fallbackDecoded = await decodeShareFragment(new URL(fallbackLink).hash);
     assert.equal(hasExampleRun(fallbackDecoded), false);
     assert.equal(systemRevision(fallbackDecoded), systemRevision(story));
   });
@@ -2185,7 +2248,7 @@ describe('Phase B unified Layer-1 Component Registry, safe conversion, and bound
     assert.equal(step.outputMode, 'combine');
     assert.equal(resolveComponent(step).id, 'combine');
     assert.equal(stepIconKind(step), 'synthesize');
-    assert.deepEqual(systemPrinciples(wf), ['Synthesize & keep tensions']);
+    assert.deepEqual(systemPrinciples(wf), ['Preserve disagreements']);
     assert.equal(hasDefaultWording(step), true);
 
     const applied = applyStepExample(step, 'keep-disagreements');
@@ -2493,5 +2556,662 @@ describe('Phase B unified Layer-1 Component Registry, safe conversion, and bound
     assert.equal(stepIconKind(review.steps[2]), 'counterfactual');
     assert.equal(stepIconKind(minutes.steps[1]), 'synthesize');
     assert.equal(resolveComponent(minutes.steps[1]).id, 'combine');
+  });
+});
+
+describe('Architectural contracts, graph invariants, and bug regressions', () => {
+  function memoryStorage(seed = {}) {
+    const map = new Map(Object.entries(seed));
+    return {
+      getItem: (key) => (map.has(key) ? map.get(key) : null),
+      setItem: (key, value) => {
+        map.set(key, String(value));
+      },
+      removeItem: (key) => {
+        map.delete(key);
+      },
+      dump: () => Object.fromEntries(map),
+    };
+  }
+
+  it('enforces 1-to-1 registry identity, full 11x11 swap validity, B6 body-only wording, role-aware exploratory retries, SVG badge budget, and SSOT principles', () => {
+    const base = {
+      ...newBlankSystem('Swap contract'),
+      inputs: [{ id: 'input', name: 'Input', shared: true, required: true }],
+      steps: [],
+    };
+
+    // 1. Every component creates cleanly, resolves 1-to-1, and passes validateSystem across all 11x11 swaps
+    for (const fromId of COMPONENT_ORDER) {
+      const created = createComponentStep(fromId, 'step_a', ['$input:input']);
+      assert.equal(resolveComponent(created).id, fromId);
+      assert.equal(hasDefaultWording(created), true);
+
+      // B6: Renaming a fresh step must NOT clear placeholder detection
+      const renamed = { ...created, name: 'My custom step name' };
+      assert.equal(hasDefaultWording(renamed), true);
+
+      for (const toId of COMPONENT_ORDER) {
+        const swapped = convertStepToComponent(created, toId);
+        assert.equal(resolveComponent(swapped).id, toId);
+        const wf = { ...base, steps: [swapped] };
+        assert.deepEqual(validateSystem(wf), [], `swap ${fromId} -> ${toId} failed validation`);
+
+        // B6: Renaming a fresh step and swapping preserves custom name while still flagging untouched body copy
+        const renamedSwapped = convertStepToComponent(renamed, toId);
+        assert.equal(renamedSwapped.name, 'My custom step name');
+        assert.equal(
+          hasDefaultWording(renamedSwapped),
+          true,
+          `renamed fresh swap ${fromId} -> ${toId} should still flag default body wording`,
+        );
+      }
+
+      // Single-source stepPatternSummary produces valid actor/config metadata for every component
+      const meta = stepPatternSummary(created);
+      assert.ok(meta.actorKind === 'agent' || meta.actorKind === 'human');
+      assert.ok(meta.actorCount.length > 0);
+      assert.ok(meta.actorTitle.length > 0);
+      assert.ok(meta.config.length > 0);
+    }
+
+    // B6: Custom-worded starter step whose name happens to match a recipe ("Generate premises")
+    // keeps its custom name across Change step type
+    const storyStep1 = findStarter('write-a-story').steps[0];
+    assert.equal(convertStepToComponent(storyStep1, 'work-apart').name, 'Generate premises');
+    assert.equal(convertStepToComponent(storyStep1, 'outside-check').name, 'Generate premises');
+
+    // 2. Role-aware isExploratoryRetryTarget
+    const unusual = createComponentStep('unusual-options', 'u', ['$input:input']);
+    const openParallel = createComponentStep('work-apart', 'p1', ['$input:input']);
+    const roleParallel = {
+      ...createComponentStep('work-apart', 'p2', ['$input:input']),
+      roles: ['Security', 'Performance'],
+    };
+    assert.equal(isExploratoryRetryTarget(unusual), true);
+    assert.equal(isExploratoryRetryTarget(openParallel), true);
+    assert.equal(isExploratoryRetryTarget(roleParallel), false);
+    for (const id of COMPONENT_ORDER) {
+      if (id === 'unusual-options' || id === 'work-apart') continue;
+      assert.equal(
+        isExploratoryRetryTarget(createComponentStep(id, `s_${id}`, ['$input:input'])),
+        false,
+        `${id} should not be exploratory retry target`,
+      );
+    }
+
+    // 3. formatMeta('svg') stays <= 31 chars with zero '…' across worst-case parameter values
+    const worstCases = [
+      { ...createComponentStep('work-alone', 'w1', []), executionContext: 'main-session' },
+      createComponentStep('work-alone', 'w2', []),
+      { ...createComponentStep('unusual-options', 'u1', []), itemCount: 20 },
+      { ...createComponentStep('split-into-parts', 's1', []), itemCount: 20, splitCap: true },
+      { ...createComponentStep('split-into-parts', 's2', []), itemCount: 20, splitCap: false },
+      {
+        ...createComponentStep('work-apart', 'p1', []),
+        members: 32,
+        roles: Array.from({ length: 32 }, (_, i) => `Role ${i}`),
+      },
+      { ...createComponentStep('work-apart', 'p2', []), members: 32 },
+      { ...createComponentStep('work-each-apart', 'm1', []), maxItems: 32 },
+      {
+        ...createComponentStep('work-together', 't1', []),
+        members: 16,
+        rounds: 8,
+        roles: Array.from({ length: 16 }, (_, i) => `Role ${i}`),
+      },
+      { ...createComponentStep('work-together', 't2', []), members: 16, rounds: 8 },
+      { ...createComponentStep('choose', 'c1', []), keepCount: 5 },
+      createComponentStep('combine', 'cb1', []),
+      createComponentStep('ask-me', 'h1', []),
+      {
+        ...createComponentStep('outside-check', 'k1', []),
+        evaluators: 10,
+        retry: { targetStepId: 'w1', maxRetries: 5 },
+      },
+      {
+        ...createComponentStep('counterexample-check', 'k2', []),
+        evaluators: 10,
+        retry: { targetStepId: 'w1', maxRetries: 5 },
+      },
+    ];
+    for (const step of worstCases) {
+      const badge = formatMeta(step, 'svg');
+      assert.ok(badge.length <= 31, `SVG badge "${badge}" exceeded 31 chars (${badge.length})`);
+      assert.equal(badge.includes('…'), false, `SVG badge "${badge}" should not truncate with …`);
+    }
+
+    // 4. systemPrinciples matches COMPONENT_REGISTRY with zero drift across all starters and components
+    for (const starter of ALL_STARTERS) {
+      const expected = [
+        ...new Set(
+          starter.steps.map((step) => {
+            const comp = resolveComponent(step);
+            if (step.kind === 'check' && step.retry && comp.principleWithRetry) {
+              return comp.principleWithRetry;
+            }
+            return comp.principle;
+          }),
+        ),
+      ];
+      assert.deepEqual(systemPrinciples(starter), expected);
+    }
+  });
+
+  it('enforces M1 graph normalization invariants across unwire/delete/replace/input-removal while keeping parseSystemJson strict', () => {
+    const prover = findStarter('prover');
+    assert.ok(prover);
+    const judgeStep = prover.steps.find((s) => s.id === 'judge');
+    assert.equal(judgeStep?.kind, 'check');
+    assert.equal(judgeStep.retry?.targetStepId, 'explore');
+
+    // Unwiring Step 1 (explore) from Step 2 (prove) breaks explore -> judge reachability;
+    // setStepInputs must prune Judge's retry cleanly and report a human-readable note.
+    const proveStep = prover.steps.find((s) => s.id === 'prove');
+    const unwired = setStepInputs(
+      prover,
+      'prove',
+      proveStep.inputs.filter((r) => r !== 'explore'),
+    );
+    const updatedJudge = unwired.system.steps.find((s) => s.id === 'judge');
+    assert.equal(updatedJudge?.kind, 'check');
+    assert.equal(updatedJudge.retry, undefined);
+    assert.equal(unwired.notes.length, 1);
+    assert.match(unwired.notes[0], /Removed retry loop on .* because .* no longer feeds into it/i);
+    assert.deepEqual(validateSystem(unwired.system), []);
+
+    // Deleting a retry target via deleteStepMutation leaves zero dangling retries
+    const deleted = deleteStepMutation(prover, 'explore');
+    assert.equal(deleted.system.steps.find((s) => s.id === 'judge')?.retry, undefined);
+    assert.deepEqual(validateSystem(deleted.system), []);
+
+    // Replacing a step or removing a workflow input cleans dangling map.listInput
+    const splitMap = insertComponent(newBlankSystem('Map cleanup'), 'split-and-map', {
+      kind: 'end',
+    });
+    const withSecondInput = {
+      ...splitMap.system,
+      inputs: [
+        ...splitMap.system.inputs,
+        { id: 'items', name: 'Items', shared: false, required: true },
+      ],
+    };
+    const mapStep = withSecondInput.steps.find((s) => s.kind === 'map');
+    const pinnedMap = replaceStep(withSecondInput, mapStep.id, {
+      ...mapStep,
+      inputs: [...mapStep.inputs, '$input:items'],
+      listInput: '$input:items',
+    });
+    assert.equal(
+      pinnedMap.system.steps.find((s) => s.id === mapStep.id)?.listInput,
+      '$input:items',
+    );
+    const removedInput = removeWorkflowInput(pinnedMap.system, 'items');
+    assert.equal(removedInput.system.steps.find((s) => s.id === mapStep.id)?.listInput, undefined);
+    assert.deepEqual(validateSystem(removedInput.system), []);
+
+    // setWorkflowInputShared(false) prunes map.listInput if not explicitly wired
+    const sharedList = {
+      ...splitMap.system,
+      inputs: [{ id: 'input', name: 'Input', shared: true, required: true }],
+      steps: splitMap.system.steps.map((s) =>
+        s.kind === 'map' ? { ...s, listInput: '$input:input' } : s,
+      ),
+    };
+    const unshared = setWorkflowInputShared(sharedList, 'input', false);
+    assert.equal(unshared.system.steps.find((s) => s.kind === 'map')?.listInput, undefined);
+
+    // Direct normalizeSystem cycle breaking: adding a cycle edge interactively is stripped cleanly
+    const cyclicCandidate = structuredClone(prover);
+    cyclicCandidate.steps[0].inputs.push('judge');
+    const brokenCycle = normalizeSystem(prover, cyclicCandidate);
+    assert.equal(brokenCycle.system.steps[0].inputs.includes('judge'), false);
+    assert.deepEqual(validateSystem(brokenCycle.system), []);
+
+    // Strict boundary: parseSystemJson NEVER runs normalizeSystem; broken retries & cycles still throw!
+    const brokenRetry = structuredClone(prover);
+    brokenRetry.steps = brokenRetry.steps.map((s) =>
+      s.id === 'prove' ? { ...s, inputs: s.inputs.filter((r) => r !== 'explore') } : s,
+    );
+    assert.throws(() => parseSystemJson(JSON.stringify(brokenRetry)), /must feed into "Judge"/i);
+  });
+
+  it('supports M4 1-click withholdSharedInputFromStep and M5 parallel branching + scoped multi-sink convergence', () => {
+    // 1. withholdSharedInputFromStep on multi-step workflow
+    const story = findStarter('write-a-story');
+    const sharedStory = {
+      ...story,
+      inputs: story.inputs.map((inp) => ({ ...inp, shared: true })),
+    };
+    const withheld = withholdSharedInputFromStep(sharedStory, 'topic', 'edit');
+    assert.equal(withheld.system.inputs[0].shared, false);
+    assert.equal(
+      withheld.system.steps.find((s) => s.id === 'edit')?.inputs.includes('$input:topic'),
+      false,
+    );
+    assert.equal(
+      withheld.system.steps.find((s) => s.id === 'premises')?.inputs.includes('$input:topic'),
+      true,
+    );
+    assert.equal(
+      withheld.system.steps.find((s) => s.id === 'write')?.inputs.includes('$input:topic'),
+      true,
+    );
+
+    // Withholding sole shared input on a 1-step workflow triggers B7 zero-input warning
+    const oneStep = appendStep(newBlankSystem('One step'), 'work-alone').system;
+    const oneStepWithheld = withholdSharedInputFromStep(
+      oneStep,
+      oneStep.inputs[0].id,
+      oneStep.steps[0].id,
+    );
+    assert.equal(oneStepWithheld.system.steps[0].inputs.length, 0);
+    const diagOne = diagnoseSystem(oneStepWithheld.system, DEFAULT_PLATFORM);
+    assert.ok(diagOne.warnings.some((d) => d.code === 'no-inputs'));
+
+    // 2. M5: insertComponent({ kind: 'branch', siblingId }) creates a parallel sibling sharing exact inputs
+    const base = appendStep(newBlankSystem('Branch test'), 'work-alone');
+    const branchA = insertComponent(base.system, 'work-alone', {
+      kind: 'after',
+      afterId: base.stepId,
+    });
+    const branchB = insertComponent(branchA.system, 'work-apart', {
+      kind: 'branch',
+      siblingId: branchA.stepId,
+    });
+    const stepA = branchB.system.steps.find((s) => s.id === branchA.stepId);
+    const stepB = branchB.system.steps.find((s) => s.id === branchB.stepId);
+    assert.deepEqual(stepB.inputs, stepA.inputs);
+    const graphAfterBranch = analyzeGraph(branchB.system);
+    assert.equal(graphAfterBranch.rankOf[stepA.id], graphAfterBranch.rankOf[stepB.id]);
+    assert.equal(graphAfterBranch.finalRowSinks.length, 2);
+
+    // 3. M5: suggestedRailItemsFor leads with Combine, Choose, Ask me when 2+ sinks exist
+    assert.deepEqual(
+      suggestedRailItemsFor(stepB, 2).map((item) => item.id),
+      ['combine', 'choose', 'ask-me'],
+    );
+
+    // 4. M5: Appending Combine / Choose / Ask me converges BOTH parallel branches
+    for (const convergeId of ['combine', 'choose', 'ask-me']) {
+      const converged = insertComponent(branchB.system, convergeId, { kind: 'end' });
+      const newStep = converged.system.steps.find((s) => s.id === converged.stepId);
+      assert.deepEqual(
+        new Set(newStep.inputs),
+        new Set([branchA.stepId, branchB.stepId]),
+        `appending ${convergeId} should wire both branches`,
+      );
+    }
+
+    // 5. M5: Appending Outside check after 2 parallel sinks skips arbitrary single-target auto-retry
+    const checkAfterParallel = insertComponent(branchB.system, 'outside-check', { kind: 'end' });
+    const checkStep = checkAfterParallel.system.steps.find(
+      (s) => s.id === checkAfterParallel.stepId,
+    );
+    assert.equal(checkStep.kind, 'check');
+    assert.equal(checkStep.inputs.length, 2);
+    assert.equal(checkStep.retry, undefined);
+
+    // 6. M5 scoping: earlier-row abandoned duplicate is NOT pulled in by non-Converge end-append
+    const withOrphan = duplicateStep(story, 'premises');
+    assert.ok(withOrphan);
+    const appendedAfterOrphan = insertComponent(withOrphan.system, 'work-alone', { kind: 'end' });
+    const appendedStep = appendedAfterOrphan.system.steps.find(
+      (s) => s.id === appendedAfterOrphan.stepId,
+    );
+    assert.deepEqual(appendedStep.inputs, ['edit']);
+  });
+
+  it('fixes B1 unknown ?system= fallback, B4 subdir/table escaping, and B7 whitespace/roles/drafts', async () => {
+    // B1: Unknown source.system throws instead of falling back to workflows[0]
+    const catalogJson = JSON.stringify({
+      schemaVersion: 3,
+      name: 'Demo',
+      description: 'Demo catalog',
+      workflows: [
+        {
+          id: 'alpha',
+          name: 'Alpha',
+          description: 'First',
+          path: 'alpha',
+          revision: '123456789012',
+        },
+      ],
+    });
+    const fakeFetcher = async (url) => {
+      if (String(url).endsWith('/index.json')) {
+        return new Response(catalogJson, { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    };
+    await assert.rejects(
+      () => loadFromGitHub({ repo: 'owner/repo', ref: 'main', system: 'missing-wf' }, fakeFetcher),
+      /Workflow "missing-wf" was not found in owner\/repo/,
+    );
+
+    // B4: validateSubdir rejects .., ., \, and //; buildGitHubBundle rejects them too
+    assert.equal(validateSubdir(''), undefined);
+    assert.equal(validateSubdir('workflows/review'), undefined);
+    assert.ok(validateSubdir('..'));
+    assert.ok(validateSubdir('a/../b'));
+    assert.ok(validateSubdir('.'));
+    assert.ok(validateSubdir('a\\b'));
+    assert.ok(validateSubdir('a//b'));
+    const story = findStarter('write-a-story');
+    assert.throws(() => buildGitHubBundle(story, { subdir: 'a\\b' }), /forward slashes/i);
+    assert.throws(() => buildGitHubBundle(story, { subdir: 'a//b' }), /empty segments/i);
+
+    // B4: buildMultiWorkflowRepo escapes '|' and collapses newlines in catalog table rows
+    const pipeWf = {
+      ...story,
+      id: 'pipe-wf',
+      name: 'Draft | Review',
+      description: 'Line one\nLine two | with pipe',
+    };
+    const multi = buildMultiWorkflowRepo([pipeWf], { repo: 'owner/repo' });
+    const tableRow = multi.rootReadme.split('\n').find((line) => line.includes('pipe-wf'));
+    assert.ok(tableRow);
+    assert.ok(tableRow.includes('Draft \\| Review'));
+    assert.ok(tableRow.includes('Line one Line two \\| with pipe'));
+
+    // B7: Whitespace-only names and empty roles[] rejected by validateSystem
+    const blankNameWf = {
+      ...story,
+      name: '   ',
+      outputName: '\t',
+      inputs: [{ ...story.inputs[0], name: '  ' }],
+      steps: [
+        { ...story.steps[0], name: '   ' },
+        {
+          ...createComponentStep('work-apart', 'p', [story.steps[0].id]),
+          roles: ['Valid angle', '   '],
+        },
+      ],
+    };
+    const diagBlank = diagnoseSystem(blankNameWf, DEFAULT_PLATFORM);
+    const codes = new Set(diagBlank.validationErrors.map((d) => d.code));
+    assert.ok(codes.has('blank-workflow-name'));
+    assert.ok(codes.has('blank-output-name'));
+    assert.ok(codes.has('blank-input-name'));
+    assert.ok(codes.has('blank-step-name'));
+    assert.ok(codes.has('blank-role'));
+    assert.ok(validateSystem(blankNameWf).length >= 5);
+
+    // B7: Empty string step name must NOT mask blank task errors on other steps
+    const mixedEmptyWf = {
+      ...story,
+      steps: [
+        { ...story.steps[0], name: '' },
+        story.steps[1],
+        { ...story.steps[2], task: '' },
+        story.steps[3],
+      ],
+    };
+    const mixedCodes = new Set(
+      diagnoseSystem(mixedEmptyWf, DEFAULT_PLATFORM).validationErrors.map((d) => d.code),
+    );
+    assert.ok(mixedCodes.has('blank-step-name'));
+    assert.ok(mixedCodes.has('missing-task'));
+
+    // Resilient against malformed external step objects lacking `inputs` array
+    const malformedStepWf = {
+      ...story,
+      steps: [{ id: 'broken', kind: 'single', name: '' }],
+    };
+    assert.ok(validateSystem(malformedStepWf).length > 0);
+
+    // describePlacement uses clean "from A and B" / Oxford-comma copy for converging branches
+    const branchBase = appendStep(newBlankSystem('Placement copy'), 'work-alone');
+    const b2 = insertComponent(branchBase.system, 'work-apart', {
+      kind: 'branch',
+      siblingId: branchBase.stepId,
+    });
+    const mergedTwo = insertComponent(b2.system, 'combine', { kind: 'end' });
+    assert.match(
+      describePlacement(b2.system, mergedTwo.system, mergedTwo.stepId).message,
+      /^Added Combine from Work alone and Work apart\./,
+    );
+    const b3 = insertComponent(b2.system, 'work-together', {
+      kind: 'branch',
+      siblingId: branchBase.stepId,
+    });
+    const mergedThree = insertComponent(b3.system, 'combine', { kind: 'end' });
+    assert.match(
+      describePlacement(b3.system, mergedThree.system, mergedThree.stepId).message,
+      /^Added Combine from Work alone, Work together, and Work apart\./,
+    );
+
+    // B7: parseDraftSystem keeps mid-edit whitespace-only names instead of dropping the draft
+    const midEditDraft = {
+      ...story,
+      steps: [{ ...story.steps[0], name: '   ' }, ...story.steps.slice(1)],
+    };
+    const restoredDraft = parseDraftSystem(midEditDraft);
+    assert.ok(restoredDraft);
+    assert.equal(restoredDraft.steps[0].name, '   ');
+
+    // Starter revision lock: every starter's recorded exampleRun matches its current revision
+    for (const starter of ALL_STARTERS) {
+      assert.equal(
+        starter.exampleRun?.revision,
+        systemRevision(starter).slice(0, 12),
+        `starter ${starter.id} exampleRun.revision drifted from systemRevision`,
+      );
+    }
+  });
+
+  it('parses Markdown across all 5 starters recorded example outputs cleanly (SafeMarkdown)', () => {
+    for (const starter of ALL_STARTERS) {
+      const output = starter.exampleRun?.output ?? '';
+      assert.ok(output.length > 0, `${starter.id} should have recorded example output`);
+      const blocks = parseSafeMarkdown(output);
+      assert.ok(blocks.length > 0, `${starter.id} parsed blocks should be non-empty`);
+      // Confirm no heading block keeps leading ### syntax
+      for (const block of blocks) {
+        if (block.kind === 'heading') {
+          assert.equal(block.text.startsWith('#'), false);
+        }
+        if (block.kind === 'paragraph') {
+          assert.equal(/^###\s/.test(block.text), false);
+          assert.equal(/^\|\s*---/.test(block.text), false);
+        }
+      }
+    }
+
+    // prepare-meeting-minutes has headings, pipe table, and nested bullet lists
+    const minutesBlocks = parseSafeMarkdown(
+      findStarter('prepare-meeting-minutes').exampleRun.output,
+    );
+    const table = minutesBlocks.find((b) => b.kind === 'table');
+    assert.ok(table, 'prepare-meeting-minutes should parse Action items as a table');
+    assert.deepEqual(table.headers, ['Item', 'Owner', 'Due date', 'Quote']);
+    assert.ok(table.rows.length >= 4);
+    const ulWithNested = minutesBlocks.find(
+      (b) => b.kind === 'ul' && b.items.some((item) => (item.children?.length ?? 0) > 0),
+    );
+    assert.ok(ulWithNested, 'prepare-meeting-minutes should preserve nested bullet quotes');
+
+    // prover has nested bullet items inside numbered list
+    const proverBlocks = parseSafeMarkdown(findStarter('prover').exampleRun.output);
+    const olWithNested = proverBlocks.find(
+      (b) => b.kind === 'ol' && b.items.some((item) => (item.children?.length ?? 0) > 0),
+    );
+    assert.ok(olWithNested, 'prover should preserve nested bullets inside numbered step 6');
+
+    // review-a-draft parses inline bold and inline code (`REJECT` / `ACCEPT`)
+    const inline = parseInlineMarkdown('Pass 1 (`REJECT`) caught **6 flaws** in *draft*.');
+    assert.ok(inline.some((t) => t.kind === 'code' && t.text === 'REJECT'));
+    assert.ok(inline.some((t) => t.kind === 'strong'));
+    assert.ok(inline.some((t) => t.kind === 'em'));
+  });
+
+  it('migrates prefs v2 -> v3 and enforces useWorkflowStore B9 resetUndo + adoptedEdits invariants', () => {
+    // 1. prefs.ts v2 -> v3 fallback and persistence
+    const v2Store = memoryStorage({
+      'agent-systems:v2:platform': 'claude-paid',
+      'agent-systems:v2:also-check': JSON.stringify(['codex', 'invalid-id']),
+    });
+    assert.equal(loadPlatform(v2Store), 'claude-paid');
+    assert.deepEqual(loadAlsoCheck(v2Store), ['codex']);
+
+    savePlatform('claude-code', v2Store);
+    saveAlsoCheck(['chatgpt-paid', 'claude-paid'], v2Store);
+    assert.equal(v2Store.getItem(STORAGE_PLATFORM), 'claude-code');
+    assert.equal(loadPlatform(v2Store), 'claude-code');
+    assert.deepEqual(loadAlsoCheck(v2Store), ['chatgpt-paid', 'claude-paid']);
+    assert.deepEqual(JSON.parse(v2Store.getItem(STORAGE_ALSO_CHECK)), [
+      'chatgpt-paid',
+      'claude-paid',
+    ]);
+
+    const legacyArrayStore = memoryStorage({
+      'agent-systems:v2:platforms': JSON.stringify(['free-single-chat']),
+    });
+    assert.equal(loadPlatform(legacyArrayStore), 'free-single-chat');
+
+    // 2. useWorkflowStore pure transitions: coalescing, B9 resetUndo clearing, adoptedEdits round-trip
+    const storage = memoryStorage();
+    const session = memoryStorage();
+    const persistence = { storage, session };
+    const story = findStarter('write-a-story');
+    let state = createInitialWorkflowState(story, persistence);
+
+    // History coalescing: consecutive edits in same group push only 1 undo entry
+    state = commitWorkflowChange(
+      state,
+      { ...state.system, description: 'Edit 1' },
+      { historyGroup: 'desc' },
+      persistence,
+    ).state;
+    state = commitWorkflowChange(
+      state,
+      { ...state.system, description: 'Edit 2' },
+      { historyGroup: 'desc' },
+      persistence,
+    ).state;
+    assert.equal(state.past.length, 1);
+    assert.equal(state.system.description, 'Edit 2');
+    state = flushWorkflowHistoryGroup(state);
+
+    // Reset sets resetUndo; undoWorkflowReset restores it
+    state = resetWorkflowToBase(state, persistence);
+    assert.equal(state.system.description, story.description);
+    assert.ok(state.resetUndo);
+    const restored = undoWorkflowReset(state, persistence);
+    assert.equal(restored.system.description, 'Edit 2');
+    assert.equal(restored.resetUndo, undefined);
+
+    // B9: Making a new edit after Reset clears resetUndo immediately
+    const editedAfterReset = commitWorkflowChange(
+      state,
+      { ...state.system, description: 'Fresh post-reset edit' },
+      {},
+      persistence,
+    ).state;
+    assert.equal(editedAfterReset.resetUndo, undefined);
+
+    // B9: Calling Undo after Reset also clears resetUndo immediately
+    const undoneAfterReset = applyWorkflowUndo(state, false, persistence);
+    assert.equal(undoneAfterReset.resetUndo, undefined);
+    assert.equal(undoneAfterReset.system.description, 'Edit 2');
+
+    // Stale draft adoption + undo re-parks + redo un-parks
+    const key = starterDraftKey(story.id);
+    const olderDraftSystem = { ...story, description: 'Older parked edit' };
+    upsertDraft(
+      {
+        key,
+        origin: { kind: 'starter', starterId: story.id },
+        baseRevision: '000000000000old',
+        system: olderDraftSystem,
+        updatedAt: 1000,
+      },
+      storage,
+    );
+    let reopened = openSourceWorkflowState(
+      createInitialWorkflowState(story, persistence),
+      story,
+      { kind: 'starter', starterId: story.id },
+      key,
+      {},
+      persistence,
+    );
+    assert.ok(reopened.staleDraft);
+    reopened = openParkedWorkflowEdits(reopened, persistence);
+    assert.equal(reopened.staleDraft, undefined);
+    assert.equal(reopened.system.description, 'Older parked edit');
+    reopened = applyWorkflowUndo(reopened, false, persistence);
+    assert.ok(reopened.staleDraft, 'undoing Open my edits should re-park the stale draft');
+    assert.equal(reopened.system.description, story.description);
+    reopened = applyWorkflowUndo(reopened, true, persistence);
+    assert.equal(reopened.staleDraft, undefined);
+    assert.equal(reopened.system.description, 'Older parked edit');
+  });
+
+  it('exercises all CLI commands (validate, prompt, svg, build-github, help) and bin/agent-systems.mjs', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ams-cli-suite-'));
+    try {
+      const story = findStarter('write-a-story');
+      const wfPath = join(dir, 'story.json');
+      await writeFile(wfPath, JSON.stringify(story, null, 2), 'utf8');
+
+      // 1. validate (valid)
+      const valOut = join(dir, 'validate.json');
+      await cliMain(['validate', wfPath, '--out', valOut]);
+      const valParsed = JSON.parse(await readFile(valOut, 'utf8'));
+      assert.equal(valParsed.valid, true);
+      assert.deepEqual(valParsed.issues, []);
+
+      // 2. prompt (with custom --inputs)
+      const inputsPath = join(dir, 'inputs.json');
+      await writeFile(inputsPath, JSON.stringify({ topic: 'A lighthouse keeper' }), 'utf8');
+      const promptOut = join(dir, 'prompt.md');
+      await cliMain([
+        'prompt',
+        wfPath,
+        '--target',
+        'claude-paid',
+        '--inputs',
+        inputsPath,
+        '--out',
+        promptOut,
+      ]);
+      const promptText = await readFile(promptOut, 'utf8');
+      assert.ok(promptText.includes('A lighthouse keeper'));
+      assert.equal(
+        promptText,
+        compileCompletePrompt(story, 'claude-paid', { topic: 'A lighthouse keeper' }),
+      );
+
+      // 3. svg
+      const svgOut = join(dir, 'diagram.svg');
+      await cliMain(['svg', wfPath, '--out', svgOut]);
+      const svgText = await readFile(svgOut, 'utf8');
+      assert.ok(svgText.startsWith('<svg '));
+
+      // 4. build-github + verifyPublishedReadme
+      const ghOut = join(dir, 'gh-bundle');
+      await cliMain([
+        'build-github',
+        wfPath,
+        '--repo',
+        'owner/demo',
+        '--subdir',
+        'story',
+        '--out',
+        ghOut,
+      ]);
+      const ghReadme = await readFile(join(ghOut, 'README.md'), 'utf8');
+      const ghExample = await readFile(join(ghOut, 'example-run.md'), 'utf8');
+      assert.equal(verifyPublishedReadme(story, ghReadme), undefined);
+      assert.ok(ghExample.includes('# Example run: Write a story'));
+
+      // 5. bin/agent-systems.mjs entrypoint (--help)
+      const binPath = resolve(import.meta.dirname, '..', 'bin', 'agent-systems.mjs');
+      const { stdout } = await execFileAsync(process.execPath, [binPath, '--help']);
+      assert.ok(stdout.includes('Agent Systems Studio CLI'));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

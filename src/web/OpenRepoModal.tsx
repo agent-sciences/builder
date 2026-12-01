@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
 import { loadFromGitHub, parseGitHubLocation, type GitHubLoadResult } from '../core/github.ts';
-import { parseSystemJson, type AgentSystem } from '../core/schema.ts';
+import type { AgentSystem } from '../core/schema.ts';
+import { parseSystemJson } from '../core/diagnostics.ts';
 import { Dialog } from './Dialog.tsx';
+import { CloseIcon } from './icons.tsx';
 
 export function OpenRepoModal({
   onClose,
@@ -50,8 +52,8 @@ export function OpenRepoModal({
     <Dialog titleId="open-repo-title" onClose={onClose}>
       <div className="modal-head">
         <h2 id="open-repo-title">Open a workflow</h2>
-        <button type="button" className="subtle" aria-label="Close" onClick={onClose}>
-          ×
+        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+          <CloseIcon />
         </button>
       </div>
 
@@ -106,6 +108,9 @@ export function OpenRepoModal({
           <span className="muted">or</span>
           <button type="button" onClick={() => fileRef.current?.click()}>
             Choose a file from this computer
+          </button>
+          <button type="button" className="subtle" onClick={onClose}>
+            Cancel
           </button>
         </div>
       </form>

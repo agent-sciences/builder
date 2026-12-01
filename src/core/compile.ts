@@ -1,14 +1,6 @@
-import {
-  isMainSessionStep,
-  orderedSteps,
-  reaches,
-  resolveMapListInput,
-  resolveOutputStep,
-  slugifyId,
-  type AgentSystem,
-  type WorkflowStep,
-} from './schema.ts';
-import { resolveComponent } from './components.ts';
+import { isMainSessionStep, slugifyId, type AgentSystem, type WorkflowStep } from './schema.ts';
+import { analyzeGraph, resolveMapListInput, type GraphAnalysis } from './graph.ts';
+import { isExploratoryRetryTarget, resolveComponent } from './components.ts';
 import { CAPABILITY_LABELS, PLATFORMS, type PlatformId } from './platforms.ts';
 
 export type InputValues = Record<string, string>;
@@ -40,27 +32,30 @@ function hasDownstreamDependents(system: AgentSystem, stepId: string): boolean {
   return system.steps.some((other) => other.id !== stepId && other.inputs.includes(stepId));
 }
 
-function hasHaltingNonTerminalCheck(system: AgentSystem, outStep?: WorkflowStep): boolean {
+function hasHaltingNonTerminalCheck(
+  system: AgentSystem,
+  graph: GraphAnalysis,
+  outStep?: WorkflowStep,
+): boolean {
   return system.steps.some(
     (step) =>
       step.kind === 'check' &&
       step.id !== outStep?.id &&
-      (outStep ? reaches(system, step.id, outStep.id) : hasDownstreamDependents(system, step.id)) &&
+      (outStep ? graph.reaches(step.id, outStep.id) : hasDownstreamDependents(system, step.id)) &&
       (!step.retry || !step.retry.onExhausted?.trim()),
   );
 }
 
 function checkedArtifactPhrase(
-  system: AgentSystem,
+  graph: GraphAnalysis,
   step: Extract<WorkflowStep, { kind: 'check' }>,
-  stepById: Map<string, WorkflowStep>,
 ): string {
   let upstreamSteps = step.inputs
     .filter((ref) => !ref.startsWith('$input:'))
-    .map((ref) => stepById.get(ref))
+    .map((ref) => graph.stepById.get(ref))
     .filter((s): s is WorkflowStep => Boolean(s));
   if (upstreamSteps.length > 1 && step.retry) {
-    const revised = upstreamSteps.filter((u) => reaches(system, step.retry!.targetStepId, u.id));
+    const revised = upstreamSteps.filter((u) => graph.reaches(step.retry!.targetStepId, u.id));
     if (revised.length === 1) upstreamSteps = revised;
   }
   if (upstreamSteps.length === 1) {
@@ -76,9 +71,8 @@ function checkedArtifactPhrase(
 
 function mapListLabel(
   system: AgentSystem,
+  graph: GraphAnalysis,
   step: Extract<WorkflowStep, { kind: 'map' }>,
-  stepById: Map<string, WorkflowStep>,
-  stepIndex: Map<string, number>,
 ): string {
   const ref = resolveMapListInput(system, step);
   if (!ref) return 'the upstream list';
@@ -87,8 +81,8 @@ function mapListLabel(
     const inp = system.inputs.find((i) => i.id === inpId);
     return `**${inp?.name ?? inpId}**`;
   }
-  const upstream = stepById.get(ref);
-  const num = stepIndex.get(ref);
+  const upstream = graph.stepById.get(ref);
+  const num = graph.numberOf[ref];
   const outName = upstream ? stepOutputName(upstream) : ref;
   return `\`${outName}\` (Step ${num ?? '?'} · ${upstream?.name ?? ref})`;
 }
@@ -174,18 +168,16 @@ function stepModeLine(
 
 function renderStepBlock(
   system: AgentSystem,
+  graph: GraphAnalysis,
   step: WorkflowStep,
   stepNum: number,
-  stepIndex: Map<string, number>,
-  stepById: Map<string, WorkflowStep>,
   incomingRetries: Array<{ fromStep: WorkflowStep; maxRetries: number }>,
   mode: 'subagent' | 'single-chat' | 'adaptive',
   batchCap: number,
   headingPrefix: string,
   scratchDir?: string,
 ): string {
-  const listSourceLabel =
-    step.kind === 'map' ? mapListLabel(system, step, stepById, stepIndex) : undefined;
+  const listSourceLabel = step.kind === 'map' ? mapListLabel(system, graph, step) : undefined;
   const componentName = resolveComponent(step).name;
   const lines: string[] = [
     `${headingPrefix} Step ${stepNum} · ${step.name} *(${componentName})*`,
@@ -206,8 +198,8 @@ function renderStepBlock(
       const fileHint = scratchDir ? ` (\`${scratchDir}00-${slugifyId(inpId, 'input')}.md\`)` : '';
       inputDescriptions.push(`**${label}** *(system input)*${fileHint}`);
     } else {
-      const upstream = stepById.get(ref);
-      const num = stepIndex.get(ref);
+      const upstream = graph.stepById.get(ref);
+      const num = graph.numberOf[ref];
       const outName = upstream ? stepOutputName(upstream) : ref;
       const fileHint =
         scratchDir && num
@@ -220,8 +212,8 @@ function renderStepBlock(
   }
 
   for (const retry of incomingRetries) {
-    const fromNum = stepIndex.get(retry.fromStep.id);
-    if (step.kind === 'parallel') {
+    const fromNum = graph.numberOf[retry.fromStep.id];
+    if (isExploratoryRetryTarget(step)) {
       inputDescriptions.push(
         `Ruled-out approaches *(optional — only if Step ${fromNum} · ${retry.fromStep.name} rejects; explore genuinely different directions)*`,
       );
@@ -264,14 +256,14 @@ function renderStepBlock(
         ? ' All evaluators must return `ACCEPT` to accept; if any evaluator returns `REJECT`, treat the step verdict as `REJECT`.'
         : '';
     const hasDownstream = hasDownstreamDependents(system, step.id);
-    const verifiedArtifact = checkedArtifactPhrase(system, step, stepById);
+    const verifiedArtifact = checkedArtifactPhrase(graph, step);
     if (step.retry) {
-      const targetNum = stepIndex.get(step.retry.targetStepId);
-      const targetStep = stepById.get(step.retry.targetStepId);
+      const targetNum = graph.numberOf[step.retry.targetStepId];
+      const targetStep = graph.stepById.get(step.retry.targetStepId);
       const retryWord = step.retry.maxRetries === 1 ? 'retry' : 'retries';
       const exhausted = formatExhaustedRule(step.retry.onExhausted, hasDownstream);
       const payloadPhrase =
-        targetStep?.kind === 'parallel'
+        targetStep && isExploratoryRetryTarget(targetStep)
           ? 'only the verdict, ruled-out approaches, and specific objections'
           : 'only the verdict and specific objections';
       lines.push(
@@ -308,34 +300,16 @@ function renderStepBlock(
   return lines.join('\n');
 }
 
-function stepRanks(steps: WorkflowStep[]): Map<string, number> {
-  const rank = new Map<string, number>();
-  for (const step of steps) {
-    const parents = step.inputs
-      .filter((r) => !r.startsWith('$input:'))
-      .map((id) => rank.get(id) ?? 0);
-    rank.set(step.id, parents.length ? Math.max(...parents) + 1 : 0);
-  }
-  return rank;
-}
-
 function buildStepsMarkdown(
   system: AgentSystem,
+  graph: GraphAnalysis,
   mode: 'subagent' | 'single-chat' | 'adaptive',
   batchCap: number,
   headingPrefix: string,
   scratchDir?: string,
 ): string {
-  const steps = orderedSteps(system);
-  const stepIndex = new Map<string, number>();
-  const stepById = new Map<string, WorkflowStep>();
-  steps.forEach((s, idx) => {
-    stepIndex.set(s.id, idx + 1);
-    stepById.set(s.id, s);
-  });
-
   const retryTargets = new Map<string, Array<{ fromStep: WorkflowStep; maxRetries: number }>>();
-  for (const s of steps) {
+  for (const s of graph.ordered) {
     if (s.kind === 'check' && s.retry) {
       const list = retryTargets.get(s.retry.targetStepId) ?? [];
       list.push({ fromStep: s, maxRetries: s.retry.maxRetries });
@@ -343,24 +317,15 @@ function buildStepsMarkdown(
     }
   }
 
-  const ranks = stepRanks(steps);
-  const byRank = new Map<number, WorkflowStep[]>();
-  for (const s of steps) {
-    const r = ranks.get(s.id) ?? 0;
-    const list = byRank.get(r) ?? [];
-    list.push(s);
-    byRank.set(r, list);
-  }
-
   const blocks: string[] = [];
   const emittedWaves = new Set<number>();
-  for (let idx = 0; idx < steps.length; idx++) {
-    const s = steps[idx];
-    const r = ranks.get(s.id) ?? 0;
-    const siblings = byRank.get(r) ?? [];
+  for (let idx = 0; idx < graph.ordered.length; idx++) {
+    const s = graph.ordered[idx];
+    const r = graph.rankOf[s.id] ?? 0;
+    const siblings = graph.waves[r] ?? [];
     if (siblings.length > 1 && !emittedWaves.has(r)) {
       emittedWaves.add(r);
-      const nums = siblings.map((sib) => `Step ${stepIndex.get(sib.id)}`).join(', ');
+      const nums = siblings.map((sib) => `Step ${graph.numberOf[sib.id]}`).join(', ');
       if (mode === 'single-chat') {
         blocks.push(
           `> **Independent wave (${nums}):** These steps do not depend on each other — draft each stage independently without letting one influence the others before moving to downstream steps.`,
@@ -374,10 +339,9 @@ function buildStepsMarkdown(
     blocks.push(
       renderStepBlock(
         system,
+        graph,
         s,
         idx + 1,
-        stepIndex,
-        stepById,
         retryTargets.get(s.id) ?? [],
         mode,
         batchCap,
@@ -390,22 +354,44 @@ function buildStepsMarkdown(
   return blocks.join('\n\n');
 }
 
+/** Shared final-response builder keeping `compileCompletePrompt` and `compileReadmeSpec` locked together. */
+function buildFinalResponseLines(
+  system: AgentSystem,
+  graph: GraphAnalysis,
+  style: 'complete-single' | 'complete-subagent' | 'readme',
+): string[] {
+  const outStep = graph.outputStep;
+  const summaryPhrase =
+    style === 'readme'
+      ? 'alongside a brief verification summary'
+      : 'along with a concise verification summary';
+  const mainLine =
+    outStep?.kind === 'check'
+      ? `If the final check accepts, present ${formatVerifiedName(system.outputName)} clearly to the user ${summaryPhrase}. If rejected or retries are exhausted, present the verdict and unresolved objections clearly.`
+      : hasHaltingNonTerminalCheck(system, graph, outStep)
+        ? `Unless halted by an earlier check, present the **${system.outputName}** clearly to the user.`
+        : `Present the **${system.outputName}** clearly to the user.`;
+
+  const closingNote =
+    style === 'complete-single'
+      ? 'Include the mandatory one-line shared-context disclosure at the very top of your reply.'
+      : style === 'readme'
+        ? 'End with a brief 1–2 line execution note confirming whether each step ran in a fresh subagent or fell back to a single shared context.'
+        : 'End with a 1–2 line execution note confirming whether each step ran in a fresh subagent (or main session where specified) or fell back to a single shared context.';
+
+  return [mainLine, closingNote];
+}
+
 export function compileStepPreview(
   system: AgentSystem,
   stepId: string,
   targetId: PlatformId = 'chatgpt-paid',
 ): string {
   const profile = PLATFORMS[targetId];
-  const steps = orderedSteps(system);
-  const stepIndex = new Map<string, number>();
-  const stepById = new Map<string, WorkflowStep>();
-  steps.forEach((s, idx) => {
-    stepIndex.set(s.id, idx + 1);
-    stepById.set(s.id, s);
-  });
-  const step = stepById.get(stepId);
+  const graph = analyzeGraph(system);
+  const step = graph.stepById.get(stepId);
   if (!step) return '';
-  const incomingRetries = steps
+  const incomingRetries = graph.ordered
     .filter(
       (s): s is Extract<WorkflowStep, { kind: 'check' }> =>
         s.kind === 'check' && s.retry?.targetStepId === stepId,
@@ -413,10 +399,9 @@ export function compileStepPreview(
     .map((s) => ({ fromStep: s, maxRetries: s.retry!.maxRetries }));
   return renderStepBlock(
     system,
+    graph,
     step,
-    stepIndex.get(stepId) ?? 1,
-    stepIndex,
-    stepById,
+    graph.numberOf[stepId] ?? 1,
     incomingRetries,
     targetId === 'free-single-chat' ? 'single-chat' : 'subagent',
     profile.batchCap,
@@ -435,7 +420,7 @@ export function compileCompletePrompt(
   const scratchDir = isCodingAgent
     ? `/tmp/agent-system-${slugifyId(system.id, 'system')}-<run-id>/`
     : undefined;
-  const steps = orderedSteps(system);
+  const graph = analyzeGraph(system);
 
   const lines: string[] = [
     `# ${system.name}`,
@@ -446,20 +431,20 @@ export function compileCompletePrompt(
 
   if (singleChat) {
     lines.push(
-      `- Single-chat staged walkthrough: work through these ${steps.length} stages sequentially in this conversation.`,
+      `- Single-chat staged walkthrough: work through these ${graph.ordered.length} stages sequentially in this conversation.`,
       '- Write each stage’s output under a clearly labeled `### Stage N · <Artifact Name>` heading, and keep every later stage focused strictly on its listed allowed inputs (do not let unselected options bleed forward).',
       '- **Mandatory honesty disclosure:** Begin your final reply with a one-line note stating that all stages ran sequentially in one shared chat context (no isolated subagents).',
     );
   } else if (isCodingAgent) {
     lines.push(
-      `- Orchestrate this ${steps.length}-step workflow in **${profile.shortName}** using a fresh per-run scratch folder (\`${scratchDir}\`, substituting a unique run ID) so handoffs stay verbatim without dirtying the repository.`,
+      `- Orchestrate this ${graph.ordered.length}-step workflow in **${profile.shortName}** using a fresh per-run scratch folder (\`${scratchDir}\`, substituting a unique run ID) so handoffs stay verbatim without dirtying the repository.`,
       '- Save each system input to its file below, then launch a **fresh subagent** per step reading **only** its listed input file(s) and writing its output file.',
       `- Keep at most **${profile.batchCap}** subagents active at once, queueing any remaining independent workers with the same frozen inputs.`,
       '- *Honesty note:* Subagent isolation is coordinator-followed rather than hard sandbox enforcement.',
     );
   } else {
     lines.push(
-      `- Orchestrate this ${steps.length}-step workflow in **${profile.shortName}** using fresh subagents (or dynamic workflows) so each step sees **only** its listed allowed inputs verbatim.`,
+      `- Orchestrate this ${graph.ordered.length}-step workflow in **${profile.shortName}** using fresh subagents (or dynamic workflows) so each step sees **only** its listed allowed inputs verbatim.`,
       '- Never pass unselected options, raw brainstorming history, or coordinator commentary across step boundaries.',
       `- Launch independent parallel steps concurrently, queueing in batches of at most **${profile.batchCap}** if needed.`,
     );
@@ -492,30 +477,15 @@ export function compileCompletePrompt(
     '',
     buildStepsMarkdown(
       system,
+      graph,
       singleChat ? 'single-chat' : 'subagent',
       profile.batchCap,
       '##',
       scratchDir,
     ),
-  );
-
-  const outStep = resolveOutputStep(system);
-  lines.push('', '## Final response');
-  if (outStep?.kind === 'check') {
-    lines.push(
-      `If the final check accepts, present ${formatVerifiedName(system.outputName)} clearly to the user along with a concise verification summary. If rejected or retries are exhausted, present the verdict and unresolved objections clearly.`,
-    );
-  } else if (hasHaltingNonTerminalCheck(system, outStep)) {
-    lines.push(
-      `Unless halted by an earlier check, present the **${system.outputName}** clearly to the user.`,
-    );
-  } else {
-    lines.push(`Present the **${system.outputName}** clearly to the user.`);
-  }
-  lines.push(
-    singleChat
-      ? 'Include the mandatory one-line shared-context disclosure at the very top of your reply.'
-      : 'End with a 1–2 line execution note confirming whether each step ran in a fresh subagent (or main session where specified) or fell back to a single shared context.',
+    '',
+    '## Final response',
+    ...buildFinalResponseLines(system, graph, singleChat ? 'complete-single' : 'complete-subagent'),
   );
 
   return lines.join('\n') + '\n';
@@ -552,7 +522,7 @@ export function compileShortPrompt(
 }
 
 export function compileReadmeSpec(system: AgentSystem): string {
-  const outStep = resolveOutputStep(system);
+  const graph = analyzeGraph(system);
   const lines: string[] = [
     '### Execution rules',
     '- If your environment supports fresh subagents or dynamic workflows, run each step in a fresh subagent receiving **only** its listed allowed inputs verbatim (except steps explicitly marked to run in the main session). Never pass unselected options or coordinator commentary across step boundaries.',
@@ -565,15 +535,10 @@ export function compileReadmeSpec(system: AgentSystem): string {
         `- **${inp.name}** *(${inp.required === false ? 'optional' : 'required'})* — supplied by the user prompt.${inp.shared ? ' Shared with every step.' : ''}`,
     ),
     '',
-    buildStepsMarkdown(system, 'adaptive', 4, '###'),
+    buildStepsMarkdown(system, graph, 'adaptive', 4, '###'),
     '',
     '### Final response',
-    outStep?.kind === 'check'
-      ? `If the final check accepts, present ${formatVerifiedName(system.outputName)} clearly to the user alongside a brief verification summary. If rejected or retries are exhausted, present the verdict and unresolved objections clearly.`
-      : hasHaltingNonTerminalCheck(system, outStep)
-        ? `Unless halted by an earlier check, present the **${system.outputName}** clearly to the user.`
-        : `Present the **${system.outputName}** clearly to the user.`,
-    'End with a brief 1–2 line execution note confirming whether each step ran in a fresh subagent or fell back to a single shared context.',
+    ...buildFinalResponseLines(system, graph, 'readme'),
   ];
   return lines.join('\n');
 }

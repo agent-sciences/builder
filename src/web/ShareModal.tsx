@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { encodeShareFragment, validateSystem, type AgentSystem } from '../core/schema.ts';
+import { useEffect, useMemo, useState } from 'react';
+import { encodeShareFragment, type AgentSystem } from '../core/schema.ts';
+import { analyzeGraph } from '../core/graph.ts';
 import {
   buildBundleZip,
   buildGitHubBundle,
@@ -7,12 +8,14 @@ import {
   buildUploadUrl,
   mergeRepoIndex,
   parseGitHubLocation,
+  validateSubdir,
   type PromptUrlStyle,
 } from '../core/github.ts';
 import { PLATFORMS } from '../core/platforms.ts';
-import type { PlatformCheck } from './ChecksChip.tsx';
+import type { DiagnosticsResult } from '../core/diagnostics.ts';
 import { Dialog } from './Dialog.tsx';
 import { downloadBytes, downloadText } from './download.ts';
+import { CloseIcon } from './icons.tsx';
 import { plural } from './text.ts';
 import type { LoadedCatalog } from './TitleMenu.tsx';
 
@@ -36,18 +39,29 @@ export type ShareOrigin = {
 
 export function ShareModal({
   system,
+  diagnostics,
   origin,
   loadedCatalog,
-  checked = [],
   onShowChecks,
+  onSelectStep,
+  onSelectInputs,
+  onSelectOutput,
+  onShowDetails,
   onClose,
 }: {
   system: AgentSystem;
+  diagnostics: DiagnosticsResult;
   origin?: ShareOrigin;
-  /** The chosen platform, then the others the author checks, each with what it found. */
-  checked?: PlatformCheck[];
   /** Closes this dialog and opens the platform checks. */
   onShowChecks?: () => void;
+  /** Closes this dialog and jumps to a step with a validation error. */
+  onSelectStep?: (stepId: string) => void;
+  /** Closes this dialog and opens Workflow inputs. */
+  onSelectInputs?: () => void;
+  /** Closes this dialog and opens Workflow output. */
+  onSelectOutput?: () => void;
+  /** Closes this dialog and opens Workflow details. */
+  onShowDetails?: () => void;
   /** A repository whose list of workflows is already loaded, if any. */
   loadedCatalog?: LoadedCatalog;
   onClose: () => void;
@@ -60,22 +74,64 @@ export function ShareModal({
   const [urlStyle, setUrlStyle] = useState<PromptUrlStyle>('raw');
   const [linkStatus, setLinkStatus] = useState('');
   const [status, setStatus] = useState('');
+  const [precomputedLink, setPrecomputedLink] = useState('');
+  const [precomputedLinkError, setPrecomputedLinkError] = useState('');
 
-  const issues = useMemo(() => validateSystem(system), [system]);
+  const graph = useMemo(() => analyzeGraph(system), [system]);
+  const validationErrors = diagnostics.validationErrors;
+  const studioBaseUrl = defaultStudioBaseUrl();
+
+  // Precompute the compressed `#z=` link asynchronously so clicking "Copy link" can write to
+  // the clipboard synchronously inside the user gesture (required by Safari/WebKit).
+  useEffect(() => {
+    if (validationErrors.length > 0) {
+      setPrecomputedLink('');
+      setPrecomputedLinkError('');
+      return;
+    }
+    let cancelled = false;
+    void encodeShareFragment(system, studioBaseUrl)
+      .then((url) => {
+        if (!cancelled) {
+          setPrecomputedLink(url);
+          setPrecomputedLinkError('');
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPrecomputedLink('');
+          setPrecomputedLinkError(err instanceof Error ? err.message : String(err));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [system, studioBaseUrl, validationErrors.length]);
+
   // Sharing is where a problem on another platform starts to matter, so it is said here too.
-  const platformProblems = checked
+  const checkedGroups = [
+    {
+      platformId: diagnostics.primaryPlatform,
+      items: diagnostics.primary.filter((d) => d.source !== 'validation'),
+    },
+    ...diagnostics.also.map((entry) => ({
+      platformId: entry.platformId,
+      items: entry.diagnostics,
+    })),
+  ];
+  const platformProblems = checkedGroups
     .map((check) => {
-      const problems = check.findings.filter((f) => f.severity !== 'info');
-      const worst = problems.find((f) => f.severity === 'hard') ?? problems[0];
+      const problems = check.items.filter((d) => d.severity !== 'info');
+      const worst = problems.find((d) => d.severity === 'error') ?? problems[0];
       return { name: PLATFORMS[check.platformId].shortName, problems, worst };
     })
     .filter((entry) => entry.worst);
-  const studioBaseUrl = defaultStudioBaseUrl();
 
   const parsedRepo = repoInput.trim() ? parseGitHubLocation(repoInput) : null;
   const repo = parsedRepo?.repo ?? '';
   const branch = ref.trim() || 'main';
   const folder = useSubfolder ? subdir.trim() || system.id : '';
+  const folderError = useSubfolder ? validateSubdir(folder) : undefined;
 
   const handleRepoChange = (nextValue: string) => {
     setRepoInput(nextValue);
@@ -90,7 +146,7 @@ export function ShareModal({
   };
 
   const bundle = useMemo(() => {
-    if (issues.length) return undefined;
+    if (validationErrors.length > 0 || folderError) return undefined;
     try {
       return buildGitHubBundle(system, {
         repo,
@@ -102,7 +158,12 @@ export function ShareModal({
     } catch {
       return undefined;
     }
-  }, [system, issues.length, repo, branch, folder, studioBaseUrl, urlStyle]);
+  }, [system, validationErrors.length, folderError, repo, branch, folder, studioBaseUrl, urlStyle]);
+
+  const fallbackJson = useMemo(() => JSON.stringify(system, null, 2) + '\n', [system]);
+  const createRepoUrl =
+    bundle?.createRepoUrl ??
+    `https://github.com/new?name=${encodeURIComponent(system.id)}&description=${encodeURIComponent(system.description.slice(0, 200))}`;
 
   // When the workflow is going into a repository whose list of workflows is already loaded,
   // that list is regenerated with this one added or replaced, so nobody edits it by hand.
@@ -116,15 +177,27 @@ export function ShareModal({
 
   const folderPrefix = folder ? `${folder}/` : '';
   const zipName = `${system.id}-for-github.zip`;
-  const ready = Boolean(bundle && repo);
+  const ready = Boolean(bundle && repo && !folderError);
 
-  const copy = async (text: string, done: (message: string) => void, message: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      done(message);
-    } catch {
-      done('Your browser blocked copying.');
+  const copy = (text: string, done: (message: string) => void, message: string) => {
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => done(message))
+      .catch(() => done('Your browser blocked copying.'));
+  };
+
+  const handleCopyShareLink = () => {
+    if (precomputedLinkError) {
+      setLinkStatus(precomputedLinkError);
+      return;
     }
+    if (precomputedLink) {
+      copy(precomputedLink, setLinkStatus, 'Link copied.');
+      return;
+    }
+    void encodeShareFragment(system, studioBaseUrl)
+      .then((link) => copy(link, setLinkStatus, 'Link copied.'))
+      .catch((err) => setLinkStatus(err instanceof Error ? err.message : String(err)));
   };
 
   const downloadPackage = () => {
@@ -172,6 +245,11 @@ export function ShareModal({
         </>
       )}
     </>
+  ) : bundle?.exampleRunMd ? (
+    <>
+      drag <code>README.md</code>, <code>diagram.svg</code>, <code>system.json</code> and{' '}
+      <code>example-run.md</code>
+    </>
   ) : (
     <>
       drag <code>README.md</code>, <code>diagram.svg</code> and <code>system.json</code>
@@ -185,22 +263,89 @@ export function ShareModal({
           <span className="eyebrow">Share</span>
           <h2 id="share-title">{system.name || 'Untitled workflow'}</h2>
         </div>
-        <button type="button" className="subtle" aria-label="Close" onClick={onClose}>
-          ×
+        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+          <CloseIcon />
         </button>
       </div>
 
-      {issues.length > 0 && (
+      {validationErrors.length > 0 && (
         <div className="finding-banner sev-hard" role="alert">
-          Fix these before sharing: {issues.map((i) => i.message).join(' ')}
+          <p>
+            <strong>Fix {plural(validationErrors.length, 'problem')} before sharing:</strong>
+          </p>
+          <ul>
+            {validationErrors.map((err, index) => (
+              <li key={`${err.code}-${index}`}>
+                {err.message}{' '}
+                {err.scope.kind === 'step' &&
+                  onSelectStep &&
+                  (() => {
+                    const stepId = err.scope.stepId;
+                    const stepName = graph.stepById.get(stepId)?.name.trim();
+                    return (
+                      <button
+                        type="button"
+                        className="link-btn field-inline-link"
+                        onClick={() => {
+                          onClose();
+                          onSelectStep(stepId);
+                        }}
+                      >
+                        {stepName ? `Fix in ${stepName}` : 'Fix this step'}
+                      </button>
+                    );
+                  })()}
+                {err.scope.kind === 'input' && onSelectInputs && (
+                  <button
+                    type="button"
+                    className="link-btn field-inline-link"
+                    onClick={() => {
+                      onClose();
+                      onSelectInputs();
+                    }}
+                  >
+                    Fix in Inputs
+                  </button>
+                )}
+                {err.scope.kind === 'system' &&
+                  (err.code === 'blank-output-name' || err.code === 'unknown-output-step') &&
+                  onSelectOutput && (
+                    <button
+                      type="button"
+                      className="link-btn field-inline-link"
+                      onClick={() => {
+                        onClose();
+                        onSelectOutput();
+                      }}
+                    >
+                      Fix in Output
+                    </button>
+                  )}
+                {err.scope.kind === 'system' &&
+                  err.code === 'blank-workflow-name' &&
+                  onShowDetails && (
+                    <button
+                      type="button"
+                      className="link-btn field-inline-link"
+                      onClick={() => {
+                        onClose();
+                        onShowDetails();
+                      }}
+                    >
+                      Fix in Details
+                    </button>
+                  )}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
-      {issues.length === 0 && platformProblems.length > 0 && (
+      {validationErrors.length === 0 && platformProblems.length > 0 && (
         <div
           className={
             'finding-banner share-checks sev-' +
-            (platformProblems.some((entry) => entry.worst?.severity === 'hard')
+            (platformProblems.some((entry) => entry.worst?.severity === 'error')
               ? 'hard'
               : 'warning')
           }
@@ -234,15 +379,8 @@ export function ShareModal({
           </p>
           <button
             type="button"
-            disabled={issues.length > 0}
-            onClick={async () => {
-              try {
-                const link = encodeShareFragment(system, studioBaseUrl);
-                await copy(link, setLinkStatus, 'Link copied.');
-              } catch (err) {
-                setLinkStatus(err instanceof Error ? err.message : String(err));
-              }
-            }}
+            disabled={validationErrors.length > 0}
+            onClick={handleCopyShareLink}
           >
             Copy link
           </button>
@@ -264,7 +402,7 @@ export function ShareModal({
             className={publishOpen ? '' : 'primary'}
             aria-expanded={publishOpen}
             aria-controls="share-publish-steps"
-            disabled={issues.length > 0}
+            disabled={validationErrors.length > 0}
             onClick={() => setPublishOpen((open) => !open)}
           >
             {publishOpen ? 'Hide the steps' : 'Publish to GitHub'}
@@ -272,7 +410,7 @@ export function ShareModal({
         </section>
       </div>
 
-      {publishOpen && bundle && (
+      {publishOpen && validationErrors.length === 0 && (
         <ol id="share-publish-steps" className="publish-steps">
           <li>
             <h3>Say where it will live</h3>
@@ -291,7 +429,7 @@ export function ShareModal({
               ) : repo ? (
                 <>
                   It will go in <code>{repo}</code>
-                  {folder && (
+                  {folder && !folderError && (
                     <>
                       , in a folder called <code>{folder}</code>
                     </>
@@ -303,14 +441,14 @@ export function ShareModal({
               ) : (
                 <>
                   No repository yet?{' '}
-                  <a href={bundle.createRepoUrl} target="_blank" rel="noreferrer">
+                  <a href={createRepoUrl} target="_blank" rel="noreferrer">
                     Create one on GitHub ↗
                   </a>{' '}
                   and add a README when it offers one, so there is something to upload into.
                 </>
               )}
             </p>
-            <details className="inspector-fold">
+            <details className="inspector-fold" open={Boolean(folderError) || undefined}>
               <summary>Advanced</summary>
               <div className="stack fold-body">
                 <div className="row">
@@ -327,6 +465,11 @@ export function ShareModal({
                     />
                   </label>
                 </div>
+                {folderError && (
+                  <div className="finding-banner sev-hard" role="alert">
+                    {folderError}
+                  </div>
+                )}
                 <label className="check">
                   <input
                     type="checkbox"
@@ -353,7 +496,9 @@ export function ShareModal({
                   <button
                     type="button"
                     className="small"
-                    onClick={() => downloadText('system.json', bundle.json, 'application/json')}
+                    onClick={() =>
+                      downloadText('system.json', bundle?.json ?? fallbackJson, 'application/json')
+                    }
                   >
                     Download system.json only
                   </button>
@@ -375,7 +520,7 @@ export function ShareModal({
             <p className="muted">
               A zip with <code>{folderPrefix}README.md</code>,{' '}
               <code>{folderPrefix}diagram.svg</code>, <code>{folderPrefix}system.json</code>
-              {bundle.exampleRunMd && (
+              {bundle?.exampleRunMd && (
                 <>
                   , and <code>{folderPrefix}example-run.md</code>
                 </>
@@ -390,7 +535,11 @@ export function ShareModal({
             <button type="button" className="primary" disabled={!ready} onClick={downloadPackage}>
               Download .zip
             </button>
-            {!repo && <span className="muted step-wait">Enter the repository first.</span>}
+            {folderError ? (
+              <span className="muted step-wait">Fix the folder path first.</span>
+            ) : (
+              !repo && <span className="muted step-wait">Enter the repository first.</span>
+            )}
           </li>
 
           <li>
@@ -419,7 +568,7 @@ export function ShareModal({
             <h3>Share the prompt</h3>
             <p className="muted">
               Once it is uploaded, anyone can paste this into ChatGPT or Claude.{' '}
-              {ready && (
+              {ready && bundle && (
                 <>
                   The page itself will be at{' '}
                   <a href={bundle.pageUrl} target="_blank" rel="noreferrer">
@@ -429,13 +578,15 @@ export function ShareModal({
                 </>
               )}
             </p>
-            <pre className="mini-code" aria-label="3-line prompt">
-              {bundle.shortPrompt}
-            </pre>
+            {bundle && (
+              <pre className="mini-code" aria-label="3-line prompt">
+                {bundle.shortPrompt}
+              </pre>
+            )}
             <button
               type="button"
-              disabled={!ready}
-              onClick={() => copy(bundle.shortPrompt, setStatus, '3-line prompt copied.')}
+              disabled={!ready || !bundle}
+              onClick={() => bundle && copy(bundle.shortPrompt, setStatus, '3-line prompt copied.')}
             >
               Copy the 3-line prompt
             </button>

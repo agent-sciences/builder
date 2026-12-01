@@ -1,4 +1,5 @@
-import { autoLayout, systemRevision, type AgentSystem, type RepoIndex } from './schema.ts';
+import { systemRevision, type AgentSystem, type RepoIndex } from './schema.ts';
+import { autoLayout } from './graph.ts';
 
 export const DEFAULT_STARTER_REPO = 'agent-sciences/systems';
 export const DEFAULT_STARTER_REF = 'main';

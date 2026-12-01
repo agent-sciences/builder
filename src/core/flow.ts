@@ -1,17 +1,23 @@
+import { uniqueStepId, type AgentSystem, type WorkflowStep } from './schema.ts';
 import {
-  orderedSteps,
+  analyzeGraph,
+  duplicateStep,
+  isCheckerOnlyInput,
+  normalizeSystem,
   resolveOutputStep,
-  uniqueStepId,
-  type AgentSystem,
-  type WorkflowStep,
-} from './schema.ts';
+  stepReceivesWinnerOnly,
+  type StepEditResult,
+} from './graph.ts';
 import {
   COMPONENT_REGISTRY,
   createComponentStep,
   findRailItem,
+  isExploratoryRetryTarget,
   type ComponentId,
   type RailItemId,
 } from './components.ts';
+
+export { duplicateStep, isCheckerOnlyInput, stepReceivesWinnerOnly, type StepEditResult };
 
 /**
  * - `next`: feeds the row directly below.
@@ -31,11 +37,12 @@ export interface FlowEdge {
 }
 
 /**
- * Short label for a retry connector. Returning to a `parallel` step restarts independent
- * exploration ("Explore again"); returning to any other step sends work back for changes.
+ * Short label for a retry connector. Open-ended exploration targets (`Work apart` without fixed
+ * roles, `Unusual options`) ask for new directions ("Explore again"); all other targets send
+ * work back for revisions ("Send back").
  */
 export function retryEdgeLabel(target: WorkflowStep, maxRetries: number): string {
-  const verb = target.kind === 'parallel' ? 'Explore again' : 'Send back';
+  const verb = isExploratoryRetryTarget(target) ? 'Explore again' : 'Send back';
   return `${verb} (max ${maxRetries})`;
 }
 
@@ -72,37 +79,23 @@ function assignLanes(edges: FlowEdge[], rowOf: Record<string, number>): number {
 }
 
 /**
- * Computes a top-to-bottom layout. Each step sits one row below the deepest step it reads
- * from, so positions follow from the wiring and are never stored.
+ * Computes a top-to-bottom layout from `analyzeGraph(system)`. Each step sits one row below
+ * the deepest step it reads from, so positions follow from the wiring and are never stored.
  */
 export function flowLayout(system: AgentSystem): FlowLayout {
-  const ordered = orderedSteps(system);
-  const known = new Set(ordered.map((step) => step.id));
-  const rowOf: Record<string, number> = {};
-  const numberOf: Record<string, number> = {};
-  const rows: string[][] = [];
+  const graph = analyzeGraph(system);
+  const rows = graph.waves.map((wave) => wave.map((step) => step.id));
+  const rowOf = graph.rankOf;
+  const numberOf = graph.numberOf;
 
-  ordered.forEach((step, idx) => {
-    numberOf[step.id] = idx + 1;
-    let row = 0;
-    for (const ref of step.inputs) {
-      if (ref.startsWith('$input:') || !known.has(ref)) continue;
-      const parentRow = rowOf[ref];
-      if (parentRow !== undefined) row = Math.max(row, parentRow + 1);
-    }
-    rowOf[step.id] = row;
-    (rows[row] ??= []).push(step.id);
-  });
-
-  const stepById = new Map(ordered.map((step) => [step.id, step]));
   const edges: FlowEdge[] = [];
   const skipEdges: FlowEdge[] = [];
   const retryEdges: FlowEdge[] = [];
 
-  for (const step of ordered) {
+  for (const step of graph.ordered) {
     for (const ref of step.inputs) {
       if (ref.startsWith('$input:')) continue;
-      const upstream = stepById.get(ref);
+      const upstream = graph.stepById.get(ref);
       if (!upstream) continue;
       const span = rowOf[step.id] - rowOf[ref];
       const edge: FlowEdge = {
@@ -117,7 +110,7 @@ export function flowLayout(system: AgentSystem): FlowLayout {
       if (edge.kind === 'skip') skipEdges.push(edge);
     }
     if (step.kind === 'check' && step.retry) {
-      const target = stepById.get(step.retry.targetStepId);
+      const target = graph.stepById.get(step.retry.targetStepId);
       if (target) {
         const edge: FlowEdge = {
           id: `retry:${step.id}->${step.retry.targetStepId}`,
@@ -134,7 +127,7 @@ export function flowLayout(system: AgentSystem): FlowLayout {
   }
 
   return {
-    rows: rows.map((row) => row ?? []),
+    rows,
     rowOf,
     numberOf,
     edges,
@@ -156,12 +149,6 @@ export interface FlowInputs {
   chips: Record<string, string[]>;
 }
 
-/**
- * Lays out the workflow's inputs as one start node. An input given to every step needs no
- * mark on any step: the node says so. An input given to chosen steps is drawn to the first-row
- * steps that read it, and named on any later step that reads it, so no step looks as if it is
- * missing an input it gets, or getting one it does not.
- */
 export function flowInputs(system: AgentSystem, layout: FlowLayout): FlowInputs {
   const lines = system.inputs.map((input) => ({
     id: input.id,
@@ -198,11 +185,6 @@ export interface FlowOutput {
   direct: boolean;
 }
 
-/**
- * Lays out the workflow's result as one end node, the counterpart of the input node. It makes
- * the final output a thing on the page: a step added at the end visibly takes the connector,
- * instead of a tag moving from one card to another. A workflow with no steps has no node.
- */
 export function flowOutput(system: AgentSystem, layout: FlowLayout): FlowOutput | undefined {
   const step = resolveOutputStep(system);
   const row = step ? layout.rowOf[step.id] : undefined;
@@ -210,16 +192,12 @@ export function flowOutput(system: AgentSystem, layout: FlowLayout): FlowOutput 
   return { name: system.outputName, from: step.id, direct: row === layout.rows.length - 1 };
 }
 
-export interface StepEditResult {
-  system: AgentSystem;
-  stepId: string;
-}
-
 export type InsertPosition =
   | { kind: 'start' }
   | { kind: 'end' }
   | { kind: 'after'; afterId: string }
-  | { kind: 'between'; fromId: string; toId: string };
+  | { kind: 'between'; fromId: string; toId: string }
+  | { kind: 'branch'; siblingId: string };
 
 export interface ComponentInsertResult extends StepEditResult {
   /** All step IDs added by this insertion in flow order (1 normally; 2 for Split & map). */
@@ -240,9 +218,12 @@ function buildStep(
   return { ...step, id: uniqueStepId(system, step.name) };
 }
 
-function withCheckDefaults(step: WorkflowStep, upstreamId: string): WorkflowStep {
+function withCheckDefaults(step: WorkflowStep, upstreamIds: string[]): WorkflowStep {
   if (step.kind !== 'check') return step;
-  return { ...step, retry: { targetStepId: upstreamId, maxRetries: 1 } };
+  // When a check step receives 2+ parallel branches, skip arbitrary single-target auto-retry
+  // so the author chooses the intended retry target explicitly.
+  if (upstreamIds.length !== 1) return step;
+  return { ...step, retry: { targetStepId: upstreamIds[0], maxRetries: 1 } };
 }
 
 /**
@@ -256,47 +237,66 @@ export function prependStep(
   recipeId?: string,
 ): StepEditResult {
   if (system.steps.length === 0) return appendStep(system, componentId, recipeId);
-  const layout = flowLayout(system);
-  const firstRow = new Set(layout.rows[0] ?? []);
+  const graph = analyzeGraph(system);
+  const firstRow = new Set((graph.waves[0] ?? []).map((s) => s.id));
   const firstInput = system.inputs[0];
   const inputs = firstInput ? [`$input:${firstInput.id}`] : [];
   const step = buildStep(system, componentId, inputs, recipeId);
   const updated = system.steps.map((existing) => {
     if (!firstRow.has(existing.id)) return existing;
-    const next: WorkflowStep = { ...existing, inputs: [step.id] };
-    if (next.kind === 'map' && next.listInput) {
-      const isSharedInput =
-        next.listInput.startsWith('$input:') &&
-        system.inputs.some((inp) => inp.shared && `$input:${inp.id}` === next.listInput);
-      if (!isSharedInput) {
-        const { listInput: _listInput, ...rest } = next;
-        return rest;
-      }
-    }
-    return next;
+    return { ...existing, inputs: [step.id] };
   });
-  const outputStepId = system.outputStepId ?? resolveOutputStep(system)?.id;
-  return { system: { ...system, steps: [step, ...updated], outputStepId }, stepId: step.id };
+  const outputStepId = system.outputStepId ?? graph.outputStep?.id;
+  const normalized = normalizeSystem(system, {
+    ...system,
+    steps: [step, ...updated],
+    outputStepId,
+  });
+  return { system: normalized.system, stepId: step.id, notes: normalized.notes };
 }
 
 /**
- * Adds a step after the current output step and makes it the new output. In an empty
- * workflow the step reads the first workflow input.
+ * Determines which upstream step(s) an end-appended component reads (`M5`):
+ * - Converge components (`combine`, `choose`, `ask-me`): wire ALL open sinks in row order.
+ * - Other components: wire all open sinks in the final row when 2+ parallel final-row sinks
+ *   exist; otherwise wire the current output step (so an earlier-row abandoned duplicate is
+ *   not unexpectedly pulled down across the entire graph).
+ */
+export function openEndAppendTargets(system: AgentSystem, componentId: ComponentId): string[] {
+  const graph = analyzeGraph(system);
+  if (graph.ordered.length === 0) return [];
+  const isConverge = COMPONENT_REGISTRY[componentId].role === 'converge';
+  if (isConverge && graph.sinks.length >= 2) {
+    return graph.sinks.map((s) => s.id);
+  }
+  if (graph.finalRowSinks.length >= 2) {
+    return graph.finalRowSinks.map((s) => s.id);
+  }
+  const previous = graph.outputStep ?? graph.ordered.at(-1);
+  return previous ? [previous.id] : [];
+}
+
+/**
+ * Adds a step at the end of the workflow and makes it the new output. When parallel branches
+ * are open, converges them cleanly (`M5`); in an empty workflow reads the first workflow input.
  */
 export function appendStep(
   system: AgentSystem,
   componentId: ComponentId,
   recipeId?: string,
 ): StepEditResult {
-  const previous = resolveOutputStep(system) ?? orderedSteps(system).at(-1);
+  const upstreamIds = openEndAppendTargets(system, componentId);
   const firstInput = system.inputs[0];
-  const inputs = previous ? [previous.id] : firstInput ? [`$input:${firstInput.id}`] : [];
+  const inputs =
+    upstreamIds.length > 0 ? upstreamIds : firstInput ? [`$input:${firstInput.id}`] : [];
   let step = buildStep(system, componentId, inputs, recipeId);
-  if (previous) step = withCheckDefaults(step, previous.id);
-  return {
-    system: { ...system, steps: [...system.steps, step], outputStepId: step.id },
-    stepId: step.id,
-  };
+  if (upstreamIds.length > 0) step = withCheckDefaults(step, upstreamIds);
+  const normalized = normalizeSystem(system, {
+    ...system,
+    steps: [...system.steps, step],
+    outputStepId: step.id,
+  });
+  return { system: normalized.system, stepId: step.id, notes: normalized.notes };
 }
 
 /**
@@ -314,7 +314,7 @@ export function insertStepBetween(
   const to = system.steps.find((s) => s.id === toId);
   if (!from || !to || !to.inputs.includes(fromId)) return appendStep(system, componentId, recipeId);
 
-  const step = withCheckDefaults(buildStep(system, componentId, [fromId], recipeId), fromId);
+  const step = withCheckDefaults(buildStep(system, componentId, [fromId], recipeId), [fromId]);
   const steps: WorkflowStep[] = [];
   for (const existing of system.steps) {
     if (existing.id === toId) {
@@ -329,7 +329,8 @@ export function insertStepBetween(
     }
     if (existing.id === fromId) steps.push(step);
   }
-  return { system: { ...system, steps }, stepId: step.id };
+  const normalized = normalizeSystem(system, { ...system, steps });
+  return { system: normalized.system, stepId: step.id, notes: normalized.notes };
 }
 
 /**
@@ -347,7 +348,7 @@ export function insertAfter(
   if (!after) return appendStep(system, componentId, recipeId);
 
   const wasOutput = resolveOutputStep(system)?.id === afterId;
-  const step = withCheckDefaults(buildStep(system, componentId, [afterId], recipeId), afterId);
+  const step = withCheckDefaults(buildStep(system, componentId, [afterId], recipeId), [afterId]);
   const steps: WorkflowStep[] = [];
   for (const existing of system.steps) {
     if (existing.id !== afterId && existing.inputs.includes(afterId)) {
@@ -363,7 +364,36 @@ export function insertAfter(
     if (existing.id === afterId) steps.push(step);
   }
   const outputStepId = wasOutput ? step.id : (system.outputStepId ?? resolveOutputStep(system)?.id);
-  return { system: { ...system, steps, outputStepId }, stepId: step.id };
+  const normalized = normalizeSystem(system, { ...system, steps, outputStepId });
+  return { system: normalized.system, stepId: step.id, notes: normalized.notes };
+}
+
+/**
+ * Inserts a parallel sibling branch sharing the exact same upstream inputs as `siblingId`
+ * (enabling 1-click parallel waves and AMS Finding 2's `2×5` subgroup topologies).
+ */
+export function insertBranch(
+  system: AgentSystem,
+  componentId: ComponentId,
+  siblingId: string,
+  recipeId?: string,
+): StepEditResult {
+  const sibling = system.steps.find((s) => s.id === siblingId);
+  if (!sibling) return appendStep(system, componentId, recipeId);
+
+  const inputs = [...sibling.inputs];
+  const upstreamStepIds = inputs.filter((ref) => !ref.startsWith('$input:'));
+  let step = buildStep(system, componentId, inputs, recipeId);
+  if (upstreamStepIds.length > 0) step = withCheckDefaults(step, upstreamStepIds);
+
+  const steps: WorkflowStep[] = [];
+  for (const existing of system.steps) {
+    steps.push(existing);
+    if (existing.id === siblingId) steps.push(step);
+  }
+  const outputStepId = system.outputStepId ?? resolveOutputStep(system)?.id;
+  const normalized = normalizeSystem(system, { ...system, steps, outputStepId });
+  return { system: normalized.system, stepId: step.id, notes: normalized.notes };
 }
 
 /**
@@ -394,6 +424,7 @@ export function insertComponent(
         system: second.system,
         stepId: first.stepId,
         addedStepIds: [first.stepId, second.stepId],
+        notes: [...(first.notes ?? []), ...(second.notes ?? [])],
       };
     }
     if (position.kind === 'between') {
@@ -408,6 +439,7 @@ export function insertComponent(
         system: second.system,
         stepId: first.stepId,
         addedStepIds: [first.stepId, second.stepId],
+        notes: [...(first.notes ?? []), ...(second.notes ?? [])],
       };
     }
     if (position.kind === 'after') {
@@ -417,6 +449,17 @@ export function insertComponent(
         system: second.system,
         stepId: first.stepId,
         addedStepIds: [first.stepId, second.stepId],
+        notes: [...(first.notes ?? []), ...(second.notes ?? [])],
+      };
+    }
+    if (position.kind === 'branch') {
+      const first = insertBranch(system, 'split-into-parts', position.siblingId);
+      const second = insertAfter(first.system, 'work-each-apart', first.stepId);
+      return {
+        system: second.system,
+        stepId: first.stepId,
+        addedStepIds: [first.stepId, second.stepId],
+        notes: [...(first.notes ?? []), ...(second.notes ?? [])],
       };
     }
     const first = appendStep(system, 'split-into-parts');
@@ -425,6 +468,7 @@ export function insertComponent(
       system: second.system,
       stepId: first.stepId,
       addedStepIds: [first.stepId, second.stepId],
+      notes: [...(first.notes ?? []), ...(second.notes ?? [])],
     };
   }
 
@@ -436,80 +480,12 @@ export function insertComponent(
     res = insertStepBetween(system, componentId, position.fromId, position.toId);
   } else if (position.kind === 'after') {
     res = insertAfter(system, componentId, position.afterId);
+  } else if (position.kind === 'branch') {
+    res = insertBranch(system, componentId, position.siblingId);
   } else {
     res = appendStep(system, componentId);
   }
   return { ...res, addedStepIds: [res.stepId] };
-}
-
-/** True when `fromId` can reach `toId` along step edges without passing through `blockedId`. */
-function reachesWithout(
-  system: AgentSystem,
-  fromId: string,
-  toId: string,
-  blockedId: string,
-): boolean {
-  if (fromId === blockedId || toId === blockedId) return false;
-  if (fromId === toId) return true;
-  const forward = new Map<string, string[]>();
-  for (const s of system.steps) {
-    if (s.id === blockedId) continue;
-    for (const ref of s.inputs) {
-      if (ref.startsWith('$input:') || ref === blockedId) continue;
-      const list = forward.get(ref) ?? [];
-      list.push(s.id);
-      forward.set(ref, list);
-    }
-  }
-  const seen = new Set<string>([fromId]);
-  const queue = [fromId];
-  while (queue.length) {
-    const cur = queue.shift()!;
-    for (const next of forward.get(cur) ?? []) {
-      if (next === toId) return true;
-      if (!seen.has(next)) {
-        seen.add(next);
-        queue.push(next);
-      }
-    }
-  }
-  return false;
-}
-
-/**
- * Edge-derived boundary check: returns `{ keepCount }` when `step` reads from a `choose` step
- * AND none of that selector's upstream candidate steps bypass the selector to reach `step`.
- * If the author wires candidates directly around `choose`, this returns `undefined`.
- */
-export function stepReceivesWinnerOnly(
-  system: AgentSystem,
-  step: WorkflowStep,
-): { keepCount: number } | undefined {
-  const stepById = new Map(system.steps.map((s) => [s.id, s]));
-  for (const ref of step.inputs) {
-    if (ref.startsWith('$input:')) continue;
-    const up = stepById.get(ref);
-    if (!up || up.kind !== 'choose') continue;
-    const candidateSources = up.inputs.filter((r) => !r.startsWith('$input:') && stepById.has(r));
-    if (candidateSources.length === 0) continue;
-    const bypassed = candidateSources.some((src) => reachesWithout(system, src, step.id, up.id));
-    if (!bypassed) {
-      return { keepCount: up.keepCount ?? 1 };
-    }
-  }
-  return undefined;
-}
-
-/**
- * True when a restricted (`shared: false`) workflow input is wired exclusively to `Outside check`
- * or `Test a counterexample` steps (and at least one check step reads it).
- */
-export function isCheckerOnlyInput(system: AgentSystem, inputId: string): boolean {
-  const inp = system.inputs.find((i) => i.id === inputId);
-  if (!inp || inp.shared) return false;
-  const ref = `$input:${inputId}`;
-  const readers = system.steps.filter((s) => s.inputs.includes(ref));
-  return readers.length > 0 && readers.every((s) => s.kind === 'check');
 }
 
 /** What adding a step changed, for the line that says so and the marks that show it. */
@@ -541,11 +517,23 @@ export function describePlacement(
   const firstAdded = addedSteps[0] ?? step;
   const lastAdded = addedSteps.at(-1) ?? step;
 
-  const upstream = firstAdded.inputs
+  const upstreams = firstAdded.inputs
     .filter((ref) => !ref.startsWith('$input:'))
     .map((ref) => after.steps.find((s) => s.id === ref))
-    .find((s): s is WorkflowStep => Boolean(s));
-  const where = upstream ? ` after ${upstream.name}` : before.steps.length ? ' at the start' : '';
+    .filter((s): s is WorkflowStep => Boolean(s));
+  const where =
+    upstreams.length > 2
+      ? ` from ${upstreams
+          .slice(0, -1)
+          .map((u) => u.name)
+          .join(', ')}, and ${upstreams.at(-1)!.name}`
+      : upstreams.length === 2
+        ? ` from ${upstreams[0].name} and ${upstreams[1].name}`
+        : upstreams.length === 1
+          ? ` after ${upstreams[0].name}`
+          : before.steps.length
+            ? ' at the start'
+            : '';
 
   const outputBefore = resolveOutputStep(before)?.id;
   const outputAfter = resolveOutputStep(after)?.id;
@@ -572,23 +560,4 @@ export function describePlacement(
     changedEdges,
     outputMoved,
   };
-}
-
-/** Copies a step with the same inputs. Nothing reads the copy until it is wired in. */
-export function duplicateStep(system: AgentSystem, stepId: string): StepEditResult | undefined {
-  const original = system.steps.find((s) => s.id === stepId);
-  if (!original) return undefined;
-  const name = `${original.name} copy`.slice(0, 120);
-  const copy: WorkflowStep = {
-    ...structuredClone(original),
-    id: uniqueStepId(system, name),
-    name,
-  };
-  const steps: WorkflowStep[] = [];
-  for (const existing of system.steps) {
-    steps.push(existing);
-    if (existing.id === stepId) steps.push(copy);
-  }
-  const outputStepId = system.outputStepId ?? resolveOutputStep(system)?.id;
-  return { system: { ...system, steps, outputStepId }, stepId: copy.id };
 }
