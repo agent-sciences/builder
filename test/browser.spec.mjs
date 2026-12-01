@@ -1483,8 +1483,9 @@ test('the Run dialog shows at most one notice, in plain words, one line per kind
   // The setup tip is a next step after copying, not small print before it
   await expect(run).not.toContainText('Switch the composer from Chat to Work');
 
-  // The sample transcript is long, so the full prompt is copied and the input stays reachable
-  await expect(run.locator('.run-what')).toContainText('a long input does not fit');
+  // The transcript is supplied by the user, so the short prompt can travel without the demo.
+  await expect(run.locator('.run-what')).toContainText('Copies a 3-line prompt');
+  await expect(run.getByLabel('Meeting transcript')).toHaveValue('');
   const transcript = await run.getByLabel('Meeting transcript').boundingBox();
   expect(transcript.height).toBeLessThanOrEqual(220);
 
@@ -3520,4 +3521,64 @@ test('M1/B2/B4/B5/B8/B9/M2/M4/M5 functional regressions: graph normalization, un
   const closeBtnBox = await inspector.getByRole('button', { name: 'Close' }).boundingBox();
   expect(closeBtnBox.y).toBeGreaterThanOrEqual(0);
   expect(closeBtnBox.y).toBeLessThan(80);
+});
+
+test('chat attachments follow authored source settings through copy, reload and an explicit example', async ({
+  page,
+}) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(baseUrl + '/?system=prepare-meeting-minutes&run=1');
+  const run = page.getByRole('dialog', { name: 'Run “Prepare meeting minutes”' });
+  const transcript = run.getByLabel('Meeting transcript', { exact: true });
+  const copy = run.getByRole('button', { name: 'Copy prompt', exact: true });
+  await expect(transcript).toHaveValue('');
+  await expect(run).toContainText('Paste or attach Meeting transcript');
+  await copy.click();
+  expect(await clipboard(page)).toContain('Required: “Meeting transcript”');
+  expect(await clipboard(page)).not.toContain('Maya (Clinic Lead)');
+  await expect(run.getByRole('status')).toContainText('include the required inputs');
+
+  await run.getByRole('button', { name: 'Use example' }).click();
+  await expect(transcript).toHaveValue(/Maya \(Clinic Lead\)/);
+  await copy.click();
+  expect(await clipboard(page)).toContain('Maya (Clinic Lead)');
+  await run.locator('input[type=file]').setInputFiles({
+    name: 'notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Pier 46 approved.\nBert owns booking.'),
+  });
+  await expect(transcript).toHaveValue('Pier 46 approved.\nBert owns booking.');
+  await run.getByLabel('Where will you run this?').selectOption('free-single-chat');
+  await copy.click();
+  expect(await clipboard(page)).toContain('Pier 46 approved.');
+  expect(await clipboard(page)).not.toContain('Before Step 1');
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.locator('.flow-input').getByRole('button').click();
+  const panel = page.getByRole('complementary', { name: 'Workflow inputs' });
+  await panel.getByLabel('Input source').selectOption('attachment');
+  await panel.getByLabel('Required', { exact: true }).uncheck();
+  await page.reload();
+  await page.locator('.flow-input').getByRole('button').click();
+  await expect(panel.getByLabel('Input source')).toHaveValue('attachment');
+  await expect(panel.getByLabel('Required', { exact: true })).not.toBeChecked();
+  await openRun(page);
+  await expect(run.locator('.run-input')).toHaveCount(0);
+  await expect(run).toContainText('Optional. Attach Meeting transcript');
+  await copy.click();
+  const optional = await clipboard(page);
+  expect(optional).toContain('Optional: “Meeting transcript”');
+  expect(optional).not.toContain('Stop and wait');
+  expect(optional).not.toContain('Maya (Clinic Lead)');
+  await page.keyboard.press('Escape');
+  await panel.getByLabel('Required', { exact: true }).check();
+  await page.goto(
+    baseUrl + '/?system=prepare-meeting-minutes&run=1&input.transcript=Ignored+URL+text',
+  );
+  await copy.click();
+  const required = await clipboard(page);
+  expect(required).toContain('Required: “Meeting transcript” (a readable attachment)');
+  expect(required).not.toContain('Ignored URL text');
 });

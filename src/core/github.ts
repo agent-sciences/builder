@@ -13,7 +13,7 @@ import { orderedSteps } from './graph.ts';
 import { systemPrinciples } from './components.ts';
 import { parseSystemJson, validateSystem } from './diagnostics.ts';
 import { estimateCalls, PLATFORMS, recommendPlatforms } from './platforms.ts';
-import { compileReadmeSpec, compileShortPrompt } from './compile.ts';
+import { acceptsChatAttachment, compileReadmeSpec, compileShortPrompt } from './compile.ts';
 import { renderDarkModeSafeSvg } from './diagram.ts';
 import { DEFAULT_STARTER, DEFAULT_STARTER_REF, DEFAULT_STARTER_REPO } from './starters.ts';
 
@@ -278,6 +278,7 @@ export function formatExampleRunDocument(system: AgentSystem): string | undefine
 
 function formatLongSampleInputDetails(system: AgentSystem): string[] {
   const longSamples = system.inputs.filter((inp) => {
+    if (acceptsChatAttachment(inp)) return false;
     const sample = (inp.sample ?? '').trim();
     return sample.length > 0 && (sample.includes('\n') || sample.length > 100);
   });

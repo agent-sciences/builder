@@ -97,6 +97,7 @@ const prepareMeetingMinutes: AgentSystem = autoLayout({
     {
       id: 'transcript',
       name: 'Meeting transcript',
+      source: 'text-or-attachment',
       sample:
         'Maya (Clinic Lead): First item: Tuesday evening hours. Can we extend from 5 PM to 7 PM starting July 8?\nDevon (Operations): Front desk can cover Tuesdays until 7 PM starting July 8.\nPriya (Nursing): Works for nursing too. I will update online booking slots by July 2.\nMaya: Great. Someone also needs to draft a bilingual Spanish/English flyer for the waiting room.\nDevon: Second item—should we pilot Saturday mornings in August?\nPriya: I am worried about nursing overtime. Can we review the first two Tuesdays first?\nMaya: Fair point. Let us hold off on Saturdays and revisit after two weeks.',
       shared: true,

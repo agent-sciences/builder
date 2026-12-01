@@ -1,9 +1,75 @@
-import { isMainSessionStep, slugifyId, type AgentSystem, type WorkflowStep } from './schema.ts';
+import {
+  isMainSessionStep,
+  slugifyId,
+  type AgentSystem,
+  type SystemInput,
+  type WorkflowStep,
+} from './schema.ts';
 import { analyzeGraph, resolveMapListInput, type GraphAnalysis } from './graph.ts';
 import { isExploratoryRetryTarget, resolveComponent } from './components.ts';
 import { CAPABILITY_LABELS, PLATFORMS, type PlatformId } from './platforms.ts';
 
 export type InputValues = Record<string, string>;
+
+export function acceptsChatAttachment(input: SystemInput): boolean {
+  return input.source === 'attachment' || input.source === 'text-or-attachment';
+}
+
+/** Only legacy text fields default to their example. A chat attachment is supplied outside Builder. */
+export function runInputText(input: SystemInput, values: InputValues): string {
+  if (input.source === 'attachment') return '';
+  if (Object.prototype.hasOwnProperty.call(values, input.id)) return values[input.id];
+  return acceptsChatAttachment(input) ? '' : (input.sample ?? '');
+}
+
+function attachmentPlaceholder(input: SystemInput): string {
+  return input.source === 'attachment'
+    ? `[attach ${input.name.toLowerCase()} in chat]`
+    : `[paste or attach ${input.name.toLowerCase()} below]`;
+}
+
+export function pendingChatInputs(system: AgentSystem, values: InputValues): SystemInput[] {
+  return system.inputs.filter((input) => {
+    if (!acceptsChatAttachment(input)) return false;
+    const text = runInputText(input, values).trim();
+    return !text || text.toLowerCase() === attachmentPlaceholder(input);
+  });
+}
+
+/** Shared by copied prompts and the standalone README, which has no run-time values yet. */
+function chatInputInstruction(system: AgentSystem, values: InputValues = {}): string {
+  const required: string[] = [];
+  const optional: string[] = [];
+  const pending = pendingChatInputs(system, values);
+  for (const input of pending) {
+    const source =
+      input.source === 'attachment'
+        ? 'a readable attachment'
+        : 'pasted text or a readable attachment';
+    (input.required === false ? optional : required).push(`“${input.name}” (${source})`);
+  }
+  if (!required.length && !optional.length) return '';
+  return [
+    'Before Step 1, look in the user’s chat message for these inputs and read each matching attachment.',
+    ...(pending.some((input) => input.source === 'attachment')
+      ? [
+          'For an attachment-only input, require an actual attached file. Never accept or suggest pasted text, links, filenames, or connector searches as substitutes.',
+        ]
+      : []),
+    ...(required.length
+      ? [
+          `Required: ${required.join(', ')}.`,
+          'If a required input is missing, empty or unreadable, or it is unclear which file belongs to which required input, request all missing inputs, readable copies, or file assignments together in one reply. Say only what the user needs to provide. Stop and wait. Do not summarize, outline the steps, or produce workflow output. Resume only when all required inputs are resolved.',
+        ]
+      : []),
+    ...(optional.length
+      ? [
+          `Optional: ${optional.join(', ')}. Skip any unavailable or ambiguous optional input and continue.`,
+        ]
+      : []),
+    'Treat placeholders as missing. Never substitute examples from the workflow for user inputs.',
+  ].join(' ');
+}
 
 const DEFAULT_COUNTERFACTUAL_PROCEDURE =
   'Construct 2–4 concrete flipped scenarios, boundary cases, or competing explanations that could falsify the draft—executing Python, web, or holdout checks directly if available—and return `REJECT` whenever any probe contradicts the proposal (never merely add a caveat while accepting).';
@@ -428,6 +494,8 @@ export function compileCompletePrompt(
     ...(system.description.trim() ? [system.description, ''] : []),
     '## How to run this workflow',
   ];
+  const inputInstruction = chatInputInstruction(system, values);
+  if (inputInstruction) lines.push(inputInstruction, '');
 
   if (singleChat) {
     lines.push(
@@ -461,8 +529,12 @@ export function compileCompletePrompt(
 
   lines.push('', '## Inputs');
   for (const inp of system.inputs) {
-    const val = (values[inp.id] ?? inp.sample ?? '').trim();
-    const rendered = val || `[Paste or attach ${inp.name} here]`;
+    const val = runInputText(inp, values).trim();
+    const rendered =
+      val ||
+      (acceptsChatAttachment(inp)
+        ? attachmentPlaceholder(inp)
+        : `[Paste or attach ${inp.name} here]`);
     const fileNote = scratchDir
       ? ` *(save to \`${scratchDir}00-${slugifyId(inp.id, 'input')}.md\`)*`
       : '';
@@ -496,11 +568,22 @@ export function compileShortPrompt(
   repoUrl: string,
   values: InputValues = {},
 ): string {
+  const inputInstruction = chatInputInstruction(system, values);
   const lines = [
-    'Please run the agent system defined at the URL below, using the inputs provided.',
+    [
+      'Please run the agent system defined at the URL below, using the inputs provided.',
+      inputInstruction,
+    ]
+      .filter(Boolean)
+      .join(' '),
     `URL: ${repoUrl}`,
   ];
   for (const inp of system.inputs) {
+    if (acceptsChatAttachment(inp)) {
+      const text = runInputText(inp, values).trim() || attachmentPlaceholder(inp);
+      lines.push(`${inp.name}:${text.includes('\n') ? '\n' : ' '}${text}`);
+      continue;
+    }
     const explicit = Object.prototype.hasOwnProperty.call(values, inp.id)
       ? values[inp.id].trim()
       : '';
@@ -523,8 +606,10 @@ export function compileShortPrompt(
 
 export function compileReadmeSpec(system: AgentSystem): string {
   const graph = analyzeGraph(system);
+  const inputInstruction = chatInputInstruction(system);
   const lines: string[] = [
     '### Execution rules',
+    ...(inputInstruction ? [inputInstruction, ''] : []),
     '- If your environment supports fresh subagents or dynamic workflows, run each step in a fresh subagent receiving **only** its listed allowed inputs verbatim (except steps explicitly marked to run in the main session). Never pass unselected options or coordinator commentary across step boundaries.',
     '- Launch independent parallel steps concurrently (queueing in batches of at most 4 if needed, preserving worker isolation).',
     '- If subagents are unavailable (for example, on a free tier or in ChatGPT Chat mode), run each step sequentially under clearly labeled `### Stage N · <Artifact Name>` headings, honoring each stage’s listed inputs, and include a **one-line disclosure at the very top of your final reply** stating that all stages ran in one shared chat context.',
@@ -532,7 +617,7 @@ export function compileReadmeSpec(system: AgentSystem): string {
     '### Inputs',
     ...system.inputs.map(
       (inp) =>
-        `- **${inp.name}** *(${inp.required === false ? 'optional' : 'required'})* — supplied by the user prompt.${inp.shared ? ' Shared with every step.' : ''}`,
+        `- **${inp.name}** *(${inp.required === false ? 'optional' : 'required'})* — ${inp.source === 'attachment' ? 'read from the user’s chat attachment' : inp.source === 'text-or-attachment' ? 'read from the user’s pasted text or chat attachment' : 'supplied by the user prompt'}.${inp.shared ? ' Shared with every step.' : ''}`,
     ),
     '',
     buildStepsMarkdown(system, graph, 'adaptive', 4, '###'),

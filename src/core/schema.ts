@@ -85,6 +85,7 @@ export const systemInputSchema = z
     id: idSchema,
     name: z.string().min(1).max(120),
     sample: z.string().max(20_000).optional(),
+    source: z.enum(['text', 'attachment', 'text-or-attachment']).optional(),
     shared: z.boolean().optional(),
     required: z.boolean().optional(),
   })

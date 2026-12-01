@@ -119,6 +119,33 @@ export function InputsPanel({
               )}
             </div>
             <label className="field">
+              <span>Input source</span>
+              <select
+                value={inp.source ?? 'text'}
+                onChange={(event) => {
+                  const source = event.target.value;
+                  updateInput(idx, {
+                    source:
+                      source === 'attachment' || source === 'text-or-attachment'
+                        ? source
+                        : undefined,
+                  });
+                }}
+              >
+                <option value="text">Text</option>
+                <option value="attachment">Chat attachment</option>
+                <option value="text-or-attachment">Text or chat attachment</option>
+              </select>
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={inp.required !== false}
+                onChange={(event) => updateInput(idx, { required: event.target.checked })}
+              />
+              Required
+            </label>
+            <label className="field">
               <span>Example value (optional)</span>
               <textarea
                 rows={2}

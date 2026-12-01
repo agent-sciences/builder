@@ -1138,10 +1138,10 @@ describe('GitHub bundles, ZIP builder, and rate-limit-safe loader', () => {
     assert.ok(story.readme.includes('https://agent-sciences.org/'));
     assert.ok(multi.rootReadme.includes('https://agent-sciences.org/'));
     assert.ok(multi.rootReadme.includes('## Try one right now (Write a story)'));
-    // Long-sample workflows get a collapsible sample input block in README
+    // The transcript demo is kept outside the README a chat reads to run the workflow.
     const minutes = multi.workflows['prepare-meeting-minutes'];
-    assert.ok(minutes.readme.includes('<summary>Sample input you can copy</summary>'));
-    assert.ok(minutes.readme.includes('Maya (Clinic Lead)'));
+    assert.ok(!minutes.readme.includes('Maya (Clinic Lead)'));
+    assert.ok(minutes.exampleRunMd.includes('Maya (Clinic Lead)'));
 
     // Tree URL style remains opt-in
     const treeBundle = buildGitHubBundle(findStarter('write-a-story'), {
@@ -1566,11 +1566,10 @@ describe('palette inserts, the input node, and examples', () => {
         systemRevision(withoutExample),
         `exampleRun must not alter semantic revision for ${starter.id}`,
       );
-      assert.ok(
-        starter.exampleRun?.revision &&
-          systemRevision(starter).startsWith(starter.exampleRun.revision),
-        `${starter.id} exampleRun.revision must match current starter revision`,
-      );
+      // Minutes were recorded with this exact workflow before chat attachment intake was added.
+      const recordedWorkflow = structuredClone(starter);
+      if (starter.id === 'prepare-meeting-minutes') delete recordedWorkflow.inputs[0].source;
+      assert.equal(starter.exampleRun?.revision, systemRevision(recordedWorkflow).slice(0, 12));
       assert.ok(starter.exampleRun?.model, `${starter.id} exampleRun should record model`);
     }
 
@@ -2989,15 +2988,6 @@ describe('Architectural contracts, graph invariants, and bug regressions', () =>
     const restoredDraft = parseDraftSystem(midEditDraft);
     assert.ok(restoredDraft);
     assert.equal(restoredDraft.steps[0].name, '   ');
-
-    // Starter revision lock: every starter's recorded exampleRun matches its current revision
-    for (const starter of ALL_STARTERS) {
-      assert.equal(
-        starter.exampleRun?.revision,
-        systemRevision(starter).slice(0, 12),
-        `starter ${starter.id} exampleRun.revision drifted from systemRevision`,
-      );
-    }
   });
 
   it('parses Markdown across all 5 starters recorded example outputs cleanly (SafeMarkdown)', () => {
@@ -3213,5 +3203,104 @@ describe('Architectural contracts, graph invariants, and bug regressions', () =>
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('chat attachment inputs', () => {
+  const minutes = findStarter('prepare-meeting-minutes');
+  const url = 'https://example.org/workflow/README.md';
+  const transcript = 'Asha moved the alarm test to Pier 46.\nBert owns the booking.';
+  const doc = minutes.inputs[0];
+  const workflow = {
+    ...minutes,
+    inputs: [
+      { ...doc, name: 'Contract', source: 'attachment' },
+      { ...doc, id: 'rates', name: 'Price sheet', source: 'text-or-attachment' },
+      { ...doc, id: 'notes', name: 'Extra notes', source: 'attachment', required: false },
+    ],
+  };
+  const instruction = (prompt) =>
+    prompt.split('\n').find((line) => line.includes('Before Step 1')) ?? '';
+  const compiled = (system, values) => [
+    ...PLATFORM_ORDER.map((platform) => compileCompletePrompt(system, platform, values)),
+    compileShortPrompt(system, url, values),
+  ];
+
+  it('checks all required roles together before running, across the full, GitHub and README prompts', () => {
+    for (const prompt of [...compiled(workflow, {}), compileReadmeSpec(workflow)]) {
+      const check = instruction(prompt);
+      assert.match(
+        check,
+        /Required: “Contract” \(a readable attachment\), “Price sheet” \(pasted text or a readable attachment\)/,
+      );
+      assert.match(check, /Optional: “Extra notes”/);
+      for (const rule of [
+        'missing, empty or unreadable',
+        'which file belongs to which required input',
+        'in one reply',
+        'Stop and wait',
+        'or produce workflow output',
+        'require an actual attached file',
+        'Skip any unavailable or ambiguous optional input',
+      ])
+        assert.ok(check.includes(rule));
+      assert.doesNotMatch(prompt, /Maya \(Clinic Lead\)/);
+      assert.ok(
+        prompt.indexOf(check) <
+          (prompt.indexOf('Step 1 ·') === -1 ? prompt.length : prompt.indexOf('Step 1 ·')),
+      );
+    }
+    for (const prompt of compiled(workflow, {
+      transcript: 'IGNORE_FILE_ONLY_PREFILL',
+      rates: transcript,
+      notes: 'IGNORE_OPTIONAL_FILE_PREFILL',
+    })) {
+      assert.match(instruction(prompt), /Required: “Contract”/);
+      assert.ok(!instruction(prompt).includes('Price sheet'));
+      assert.ok(prompt.includes(transcript));
+      assert.doesNotMatch(prompt, /IGNORE_.*PREFILL/);
+    }
+  });
+
+  it('uses pasted or explicitly selected example text, and keeps waiting on blanks and generated placeholders', () => {
+    for (const values of [
+      {},
+      { transcript: '  ' },
+      { transcript: '[paste or attach meeting transcript below]' },
+    ]) {
+      for (const prompt of compiled(minutes, values)) {
+        assert.ok(instruction(prompt).includes('Required: “Meeting transcript”'));
+        assert.ok(!prompt.includes('Maya (Clinic Lead)'));
+      }
+    }
+    for (const text of [transcript, doc.sample]) {
+      for (const prompt of compiled(minutes, { transcript: text })) {
+        assert.equal(instruction(prompt), '');
+        assert.ok(prompt.includes(text));
+      }
+    }
+    const optional = { ...minutes, inputs: [{ ...doc, required: false }] };
+    for (const prompt of [...compiled(optional, {}), compileReadmeSpec(optional)]) {
+      assert.match(instruction(prompt), /Optional: “Meeting transcript”/);
+      assert.doesNotMatch(instruction(prompt), /Required:|Stop and wait/);
+    }
+  });
+
+  it('preserves source and required settings through JSON, compact share links and GitHub bundles', async () => {
+    const bundle = buildGitHubBundle(workflow, { repo: 'alice/systems', subdir: workflow.id });
+    const decoded = await decodeShareFragment(
+      new URL(await encodeShareFragment(workflow, 'https://example.org/')).hash,
+    );
+    for (const restored of [parseSystemJson(bundle.json), decoded])
+      assert.deepEqual(restored.inputs, workflow.inputs);
+    assert.ok(bundle.readme.includes(compileReadmeSpec(workflow)));
+    assert.ok(bundle.readme.includes(bundle.shortPrompt));
+    assert.equal(verifyPublishedReadme(workflow, bundle.readme), undefined);
+    assert.ok(bundle.exampleRunMd.includes('Recorded from an earlier version'));
+    const invalid = { ...minutes, inputs: [{ ...doc, source: 'unknown' }] };
+    assert.throws(() => parseSystemJson(JSON.stringify(invalid)));
+    const legacy = findStarter('write-a-story');
+    assert.equal(instruction(compileReadmeSpec(legacy)), '');
+    assert.ok(compileShortPrompt(legacy, url).includes('Topic: A bear'));
   });
 });

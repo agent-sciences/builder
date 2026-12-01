@@ -8,7 +8,13 @@ import {
   type PlatformId,
 } from '../core/platforms.ts';
 import type { Diagnostic, DiagnosticsResult } from '../core/diagnostics.ts';
-import { compileCompletePrompt, compileShortPrompt, type InputValues } from '../core/compile.ts';
+import {
+  compileCompletePrompt,
+  compileShortPrompt,
+  pendingChatInputs,
+  runInputText,
+  type InputValues,
+} from '../core/compile.ts';
 import { buildWorkflowPromptUrl, type PromptUrlStyle } from '../core/github.ts';
 import { Dialog } from './Dialog.tsx';
 import { downloadText } from './download.ts';
@@ -150,7 +156,7 @@ export function RunDialog({
 
   const fitsInline = (nextValues: InputValues) =>
     system.inputs.every((input) => {
-      const raw = (nextValues[input.id] ?? input.sample ?? '').trim();
+      const raw = runInputText(input, nextValues).trim();
       return !raw.includes('\n') && raw.length <= INLINE_LIMIT;
     });
   const inputsFitInline = fitsInline(values);
@@ -162,7 +168,9 @@ export function RunDialog({
   const prompt = variant === 'short' ? (shortPrompt ?? '') : fullPrompt;
   const canCopy = Boolean(prompt) && validationErrors.length === 0 && platformBlockers.length === 0;
 
+  const pending = pendingChatInputs(system, values);
   const hasExplicitLong = system.inputs.some((input) => {
+    if (input.source === 'attachment') return false;
     const explicit = Object.prototype.hasOwnProperty.call(values, input.id)
       ? values[input.id].trim()
       : '';
@@ -270,38 +278,66 @@ export function RunDialog({
       </div>
 
       {system.inputs.map((input, index) => {
-        const value = values[input.id] ?? input.sample ?? '';
+        const value = runInputText(input, values);
+        const attachOnly = input.source === 'attachment';
+        const optional = input.required === false;
+        const hintId = `run-hint-${input.id}`;
         return (
           <div key={input.id} className="field">
             <div className="section-row">
-              <label htmlFor={`run-input-${input.id}`}>
-                <span>{input.name}</span>
-              </label>
-              <label className="file-chip">
-                Load a text file
-                <input
-                  type="file"
-                  hidden
-                  accept=".txt,.md,.diff,.patch,.csv,.json,text/*"
-                  onChange={async (event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = '';
-                    if (!file) return;
-                    const text = await file.text();
-                    updateInput(input.id, text);
-                  }}
-                />
-              </label>
+              {attachOnly ? (
+                <strong>{input.name}</strong>
+              ) : (
+                <label htmlFor={`run-input-${input.id}`}>
+                  <span>{input.name}</span>
+                </label>
+              )}
+              {!attachOnly && (
+                <label className="file-chip">
+                  Load a text file
+                  <input
+                    type="file"
+                    hidden
+                    accept=".txt,.md,.diff,.patch,.csv,.json,text/*"
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (!file) return;
+                      const text = await file.text();
+                      updateInput(input.id, text);
+                    }}
+                  />
+                </label>
+              )}
             </div>
-            <textarea
-              id={`run-input-${input.id}`}
-              className="run-input"
-              rows={value.includes('\n') || value.length > 120 ? 4 : 2}
-              value={value}
-              placeholder={`Enter ${input.name.toLowerCase()}…`}
-              data-autofocus={index === 0 && focusFirstInput ? '' : undefined}
-              onChange={(event) => updateInput(input.id, event.target.value)}
-            />
+            {!attachOnly && (
+              <textarea
+                id={`run-input-${input.id}`}
+                className="run-input"
+                rows={value.includes('\n') || value.length > 120 ? 4 : 2}
+                value={value}
+                aria-describedby={pending.includes(input) ? hintId : undefined}
+                placeholder={`Enter ${input.name.toLowerCase()}…`}
+                data-autofocus={index === 0 && focusFirstInput ? '' : undefined}
+                onChange={(event) => updateInput(input.id, event.target.value)}
+              />
+            )}
+            {pending.includes(input) && (
+              <span className="muted" id={hintId}>
+                {optional ? 'Optional. ' : ''}
+                {attachOnly ? 'Attach' : 'Paste or attach'} {input.name} in your chat message when
+                you send the prompt.
+              </span>
+            )}
+            {input.source === 'text-or-attachment' && !value.trim() && input.sample?.trim() && (
+              <button
+                className="small"
+                type="button"
+                onClick={() => updateInput(input.id, input.sample!)}
+              >
+                Use example
+              </button>
+            )}
           </div>
         );
       })}
@@ -472,7 +508,11 @@ export function RunDialog({
               ))}
             </li>
             {profile.setupNote && <li>{profile.setupNote}</li>}
-            <li>Paste the prompt and send it.</li>
+            <li>
+              {pending.some((input) => input.required !== false)
+                ? 'Paste the prompt and include the required inputs in the same message before sending.'
+                : 'Paste the prompt and send it.'}
+            </li>
           </ol>
         </div>
       )}

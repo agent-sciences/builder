@@ -119,6 +119,7 @@ function hasRunInputs(params: URLSearchParams): boolean {
 function linkedInputs(system: AgentSystem, params?: URLSearchParams): InputValues {
   const values: InputValues = {};
   for (const [index, input] of system.inputs.entries()) {
+    if (input.source === 'attachment') continue;
     const value = params?.get(`input.${input.id}`) ?? (index === 0 ? params?.get('task') : null);
     if (value != null) values[input.id] = value;
   }

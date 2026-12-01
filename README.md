@@ -23,6 +23,10 @@ Build the static editor and library:
 npm run build
 ```
 
+## Supplying files in chat
+
+In **Workflow inputs**, set each input’s source to **Text**, **Chat attachment**, or **Text or chat attachment**. For a chat attachment, paste the copied prompt into your chat and attach the file to that message. For a text-or-attachment input, you can also paste text or load a text file in Builder. **Use example** explicitly selects the sample for that run. The prompt asks the chat to wait for missing, unreadable, or ambiguous required inputs. Optional files can be omitted.
+
 ## Sharing via GitHub (Single or Multi-Workflow Repos)
 
 A single repository can host one workflow at its root (`README.md`, `diagram.svg`, `system.json`) or many workflows in subfolders alongside a root `README.md` catalog and `index.json`. Entries in `index.json` may carry an optional `group`, which Studio shows as a collapsible heading. Publishing a workflow into a repository that Studio has already loaded regenerates `index.json` for you:
