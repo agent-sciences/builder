@@ -2646,7 +2646,7 @@ test('Share: a link to edit, or publishing to GitHub as ordered steps', async ({
   // The link carries the workflow and opens Studio
   await choices.nth(0).getByRole('button', { name: 'Copy link' }).click();
   await expect(choices.nth(0).getByRole('status')).toHaveText('Link copied.');
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('/studio/#s=');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('https://agent-sciences.github.io/builder/#s=');
 
   // Publishing: where it will live, download, upload, share. Nothing downloads without a repo
   await choices.nth(1).getByRole('button', { name: 'Publish to GitHub' }).click();
