@@ -27,6 +27,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "npm run typecheck && npm run build:lib && npm run build:web",
     "typecheck": "tsc --noEmit",
+    "pretest": "npm run build:lib",
     "test": "node --test test/*.test.mjs",
     "test:browser": "playwright test",
     "cli": "node src/cli.ts",

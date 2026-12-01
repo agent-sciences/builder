@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 
-for (const name of ['check', 'build:lib', 'build:web', 'test:browser']) {
+for (const name of ['check', 'build:web', 'test:browser']) {
   const code = await new Promise((resolve, reject) => {
     const child = spawn('npm', ['run', name], { stdio: 'inherit' });
     child.on('error', reject);

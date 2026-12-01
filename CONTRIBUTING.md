@@ -14,11 +14,11 @@ On Linux machines needing system browser libraries, run `npm run browser:install
 
 ```sh
 npm run dev           # Vite dev server for Studio UI
-npm run check         # Prettier, ESLint, TypeScript, and Node unit tests
+npm run check         # Prettier, ESLint, TypeScript, CLI build, and Node tests
 npm run format        # Format authored code and docs
 npm run build         # TypeScript SDK/CLI (lib/) + production web bundle (dist/)
 npm run test:browser  # Playwright end-to-end tests against dist/
-npm run verify        # Full CI gate: check + build:lib + build:web + test:browser
+npm run verify        # Full CI gate: check + build:web + test:browser
 ```
 
 ## Architecture & guidelines

@@ -89,7 +89,7 @@ npm run cli -- fetch --repo owner/repo --ref main --path write-a-story
 ## Verification
 
 ```sh
-npm run check           # Prettier, ESLint, TypeScript, and Node unit tests
-npm run verify          # Full CI gate: check + build:lib + build:web + Playwright
+npm run check           # Prettier, ESLint, TypeScript, CLI build, and Node tests
+npm run verify          # Full CI gate: check + build:web + Playwright
 npm run check:starters  # The starter repository on GitHub matches this build (needs the network)
 ```
