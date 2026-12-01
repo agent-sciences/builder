@@ -10,6 +10,29 @@ export const COMPONENT_ROLE_LABELS: Record<ComponentRole, string> = {
   verify: 'Verify',
 };
 
+export interface RoleColorTokens {
+  /** Accent stripe, topology icon, and active border ink. */
+  ink: string;
+  /** High-contrast label text on `bg` (>= 5.5:1 WCAG AA+). */
+  text: string;
+  /** Soft category surface wash (~6-7% tint). */
+  bg: string;
+  /** Subtle category hairline border. */
+  border: string;
+}
+
+/**
+ * Studio's editorial mineral/botanical palette for the 4 organizational categories, keeping
+ * `--rust` (#A7452B) strictly reserved for errors/blockers and Verify amber aligned with
+ * dashed retry connectors.
+ */
+export const COMPONENT_ROLE_COLORS: Record<ComponentRole, RoleColorTokens> = {
+  explore: { ink: '#1E5378', text: '#1B496B', bg: '#EEF4F8', border: '#C5D7E4' },
+  develop: { ink: '#004D2A', text: '#004D2A', bg: '#EDF3EF', border: '#BFD4C8' },
+  converge: { ink: '#62427A', text: '#583B6E', bg: '#F4F0F8', border: '#D7CBE0' },
+  verify: { ink: '#A65D00', text: '#8A4C00', bg: '#FBF2E6', border: '#E6CAA5' },
+};
+
 export type ComponentIconKind =
   | 'single'
   | 'unusual'

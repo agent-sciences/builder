@@ -95,6 +95,51 @@ export const GripIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Minimalist monochrome agent head echoing the AMS essay's robot marks. */
+export const AgentIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 2.4v2.1" />
+    <circle cx="8" cy="2.1" r="0.9" fill="currentColor" stroke="none" />
+    <rect x="2.8" y="4.7" width="10.4" height="8.5" rx="2.4" />
+    <circle cx="6.2" cy="8.9" r="0.95" fill="currentColor" stroke="none" />
+    <circle cx="9.8" cy="8.9" r="0.95" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
+/** Minimalist monochrome person glyph for human checkpoint ("Ask me") steps. */
+export const PersonIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="5.5" r="2.3" />
+    <path d="M3.4 13.6c.5-2.5 2.3-3.7 4.6-3.7s4.1 1.2 4.6 3.7" />
+  </Icon>
+);
+
+/** Compact document preview glyph for "See example output". */
+export const ExampleIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4.2 2.4h5.3l2.8 2.8v8.4H4.2z" />
+    <path d="M9.3 2.5v2.8h2.8" />
+    <path d="M6.2 8.2h3.6M6.2 10.6h2.6" />
+  </Icon>
+);
+
+/** Compact duplicate glyph for the floating step action pill. */
+export const CopyIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="5.4" y="5.4" width="7.8" height="7.8" rx="1.6" />
+    <path d="M10.4 5.4V4a1.4 1.4 0 00-1.4-1.4H4A1.4 1.4 0 002.6 4v5A1.4 1.4 0 004 10.4h1.4" />
+  </Icon>
+);
+
+/** Compact trash glyph for the floating step action pill. */
+export const TrashIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3 4.6h10" />
+    <path d="M6.2 4.6V3.4A1 1 0 017.2 2.4h1.6a1 1 0 011 1v1.2" />
+    <path d="M4.6 4.6l.6 8.1a1.2 1.2 0 001.2 1.1h3.2a1.2 1.2 0 001.2-1.1l.6-8.1" />
+  </Icon>
+);
+
 /**
  * 20x20 mini-topology icons matching DESIGN.md and ams.md's rooms-and-links visual grammar:
  * agents that can communicate are linked; isolated agents sit in separate boxes with no link.

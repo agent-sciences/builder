@@ -82,6 +82,21 @@ async function placeFromPalette(page, name, slot = 'end') {
 
 const heading = (page, name) => page.getByRole('heading', { name, level: 1 });
 
+/** Verifies a split step card's left Pattern pane (step number, pattern name, actors, config, role). */
+async function expectCardPattern(card, num, patternName, opts = {}) {
+  await expect(card.locator('.flow-step-num')).toHaveText(String(num));
+  await expect(card.locator('.flow-pattern-name')).toHaveText(patternName);
+  if (opts.actors !== undefined) {
+    await expect(card.locator('.flow-agent-badge')).toHaveText(opts.actors);
+  }
+  if (opts.config !== undefined) {
+    await expect(card.locator('.flow-pattern-config')).toContainText(opts.config);
+  }
+  if (opts.role !== undefined) {
+    await expect(card).toHaveAttribute('data-role', opts.role);
+  }
+}
+
 /** Opens the menu behind the workflow title. */
 async function openMenu(page) {
   const menu = page.getByRole('dialog', { name: 'Workflows' });
@@ -1169,7 +1184,11 @@ test('flow is readable, routes skip and retry edges, and supports insert and dup
   await expect(betweenSlot).toHaveClass(/drop-over/);
   await page.mouse.up();
   await expect(page.locator('.flow-card')).toHaveCount(5);
-  await expect(page.locator('.flow-card').nth(2)).toContainText('3 · Outside check');
+  await expectCardPattern(page.locator('.flow-card').nth(2), 3, 'Outside check', {
+    actors: '1 judge',
+    config: 'max 1 retry',
+    role: 'verify',
+  });
   await expect(page.locator('.flow-wire-retry')).toHaveCount(1);
   await expect(page.getByLabel('Step name')).toHaveValue('Outside check');
 
@@ -1470,7 +1489,11 @@ test('a blank workflow is the input node, an end slot and one line; the palette 
   await expect(page.locator('.canvas-status')).toHaveText(/^Added Choose\./);
   await expect(page.locator('.canvas-status')).not.toContainText('final output');
   await expect(page.locator('.flow-card')).toHaveCount(1);
-  await expect(page.locator('.flow-card')).toContainText('1 · Choose · passes winner only');
+  await expectCardPattern(page.locator('.flow-card'), 1, 'Choose', {
+    actors: '1',
+    config: 'winner only',
+    role: 'converge',
+  });
   await expect(page.locator('.flow-empty-hint')).toHaveCount(0);
   await expect(page.locator('.flow-wire-input')).toHaveCount(1);
   // With a step there is a result, so the output node appears and "+ Add step" steps aside on desktop
@@ -1483,7 +1506,11 @@ test('a blank workflow is the input node, an end slot and one line; the palette 
   // The example fills in the step cleanly
   await panel.getByLabel('Start from an example').selectOption({ label: 'Shortlist top 2' });
   await expect(page.locator('.flow-card')).toContainText('Shortlist top 2');
-  await expect(page.locator('.flow-card')).toContainText('1 · Choose · passes top 2 only');
+  await expectCardPattern(page.locator('.flow-card'), 1, 'Choose', {
+    actors: '1',
+    config: 'top 2 only',
+    role: 'converge',
+  });
   await expect(panel.getByLabel('Step name')).toHaveValue('Shortlist top 2');
 });
 
@@ -1626,8 +1653,8 @@ test('palette: unified Explore · Develop · Converge · Verify rail; a click pi
   // on its way to "Write the story" and the other reader is left as it was
   await page.locator('.flow-insert').nth(1).click();
   await expect(cards).toHaveCount(5);
-  await expect(cards.nth(2)).toContainText('3 · Outside check');
-  await expect(page.locator('.flow-card.selected')).toContainText('3 · Outside check');
+  await expectCardPattern(cards.nth(2), 3, 'Outside check', { role: 'verify' });
+  await expectCardPattern(page.locator('.flow-card.selected'), 3, 'Outside check');
   await expect(page.getByLabel('Step name')).toHaveValue('Outside check');
   await expect(outsideCheck).toHaveAttribute('aria-pressed', 'false');
   await expect(slots.first()).toBeHidden();
@@ -1652,7 +1679,7 @@ test('palette: unified Explore · Develop · Converge · Verify rail; a click pi
   // Placed after the last step, it takes over the result, and the line says so
   await placeFromPalette(page, 'Work alone', 'end');
   await expect(cards).toHaveCount(5);
-  await expect(cards.last()).toContainText('5 · Work alone');
+  await expectCardPattern(cards.last(), 5, 'Work alone', { role: 'develop' });
   await expect(cards.last()).toContainText('Final output');
   await expect(status).toContainText(
     'Added Work alone after Edit the story. It now produces the final output.',
@@ -1667,7 +1694,7 @@ test('palette: unified Explore · Develop · Converge · Verify rail; a click pi
 
   // Placed before the first step, it reads the input and the old first step reads it
   await placeFromPalette(page, 'Work apart', 'start');
-  await expect(cards.first()).toContainText('1 · Work apart');
+  await expectCardPattern(cards.first(), 1, 'Work apart', { actors: '3', role: 'explore' });
   await expect(status).toContainText('Added Work apart at the start.');
   await expect(status).not.toContainText('final output');
   await expect(page.locator('.flow-unread')).toHaveCount(0);
@@ -1691,7 +1718,7 @@ test('palette: unified Explore · Develop · Converge · Verify rail; a click pi
   );
   await page.keyboard.press('Enter');
   await expect(cards).toHaveCount(5);
-  await expect(cards.nth(2)).toContainText('3 · Work together');
+  await expectCardPattern(cards.nth(2), 3, 'Work together', { role: 'develop' });
   await expect(cards.nth(2).locator('.flow-card-main')).toBeFocused();
   await undoButton(page).click();
   // Escape from a slot puts the component back and returns focus to its exact data-pattern row
@@ -1889,8 +1916,12 @@ test('palette: a step type can be dragged onto a between-step drop bar or onto t
   await page.mouse.up();
 
   await expect(page.locator('.flow-card')).toHaveCount(5);
-  await expect(page.locator('.flow-card').nth(1)).toContainText('2 · Work apart · 3 isolated');
-  await expect(page.locator('.flow-card.selected')).toContainText('2 · Work apart');
+  await expectCardPattern(page.locator('.flow-card').nth(1), 2, 'Work apart', {
+    actors: '3',
+    config: 'isolated',
+    role: 'explore',
+  });
+  await expectCardPattern(page.locator('.flow-card.selected'), 2, 'Work apart');
   await expect(page.locator('.flow-unread')).toHaveCount(0);
   await expect(page.locator('.flow-insert').first()).toBeHidden();
 
@@ -1910,7 +1941,9 @@ test('palette: a step type can be dragged onto a between-step drop bar or onto t
   await page.mouse.up();
 
   await expect(page.locator('.flow-card')).toHaveCount(6);
-  await expect(page.locator('.flow-card').last()).toContainText('6 · Outside check');
+  await expectCardPattern(page.locator('.flow-card').last(), 6, 'Outside check', {
+    role: 'verify',
+  });
   await expect(page.locator('.flow-card').last()).toContainText('Final output');
 });
 
@@ -1955,7 +1988,7 @@ test('output node: the flow ends in the result, a step added at the end takes it
   const before = out.y;
   await placeFromPalette(page, 'Work alone');
   await expect(cards).toHaveCount(5);
-  await expect(cards.last()).toContainText('5 · Work alone');
+  await expectCardPattern(cards.last(), 5, 'Work alone', { actors: '1', role: 'develop' });
   await expect.poll(async () => (await box(node)).y).toBeGreaterThan(before);
   const added = await box(cards.last());
   await expect
@@ -2021,31 +2054,58 @@ test('output node: the flow ends in the result, a step added at the end takes it
   await expect(wire).toHaveCount(1);
 });
 
-test('cards and the input node: a name, one line of type and setting, one line of what it does', async ({
+test('cards, workflow brief, and input node: split Pattern vs. Task panes with category roles and above-the-fold overview', async ({
   page,
 }) => {
   await page.goto(baseUrl);
   const cards = page.locator('.flow-card');
   await expect(cards).toHaveCount(4);
 
-  // Line 1 is the name, line 2 the mini-topology icon, number, component and honest setting, line 3 clamped
+  // Editorial workflow brief sits above the input node with description, run scale, and example link
+  const brief = page.locator('.flow-brief');
+  await expect(brief).toBeVisible();
+  await expect(brief).toContainText('4 steps');
+  await expect(brief).toContainText('4 agent runs');
+  const exampleBtn = brief.getByRole('button', { name: 'See example output' });
+  await expect(exampleBtn).toBeVisible();
+  const briefBox = await brief.boundingBox();
+  const inputBox = await page.locator('.flow-input').boundingBox();
+  expect(briefBox.y + briefBox.height).toBeLessThanOrEqual(inputBox.y);
+
+  // Horizontal split card: left tinted Pattern pane (icon, step #, pattern name, actor count, config)
+  // separated from right white Task body (step name + up to 2 lines of prompt)
   const first = cards.first();
   await expect(first.locator('.flow-name')).toHaveText('Generate premises');
   await expect(first.locator('.flow-sym')).toHaveAttribute('data-icon', 'unusual');
-  await expect(first.locator('.flow-meta')).toHaveText(' 1 · Unusual options · 5 options');
+  await expectCardPattern(first, 1, 'Unusual options', {
+    actors: '1',
+    config: '5 options',
+    role: 'explore',
+  });
+  const patternBox = await first.locator('.flow-card-pattern').boundingBox();
+  const bodyBox = await first.locator('.flow-card-body').boundingBox();
+  expect(patternBox.x + patternBox.width).toBeLessThanOrEqual(bodyBox.x + 1);
   const task = first.locator('.flow-task');
   const taskLines = await task.evaluate(
     (el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight),
   );
-  expect(taskLines).toBeLessThan(1.5);
+  expect(taskLines).toBeLessThan(2.5);
   await expect(page.locator('.flow')).not.toContainText('Reads:');
   await expect(cards.nth(1).locator('.flow-sym')).toHaveAttribute('data-icon', 'choose');
-  await expect(cards.nth(1).locator('.flow-meta')).toHaveText(' 2 · Choose · passes winner only');
+  await expectCardPattern(cards.nth(1), 2, 'Choose', {
+    actors: '1',
+    config: 'winner only',
+    role: 'converge',
+  });
   await expect(cards.nth(3).locator('.flow-sym')).toHaveAttribute('data-icon', 'single');
-  await expect(cards.nth(3).locator('.flow-meta')).toHaveText(' 4 · Work alone');
+  await expectCardPattern(cards.nth(3), 4, 'Work alone', {
+    actors: '1',
+    config: 'fresh context',
+    role: 'develop',
+  });
   await expect(cards.nth(3)).toContainText('Final output');
   for (const height of await cards.evaluateAll((els) => els.map((el) => el.offsetHeight))) {
-    expect(height).toBeLessThanOrEqual(96);
+    expect(height).toBeLessThanOrEqual(128);
   }
 
   // The input node names the input. Topic goes to chosen steps: a connector to the first
@@ -2090,9 +2150,11 @@ test('cards and the input node: a name, one line of type and setting, one line o
   await page.goto(`${baseUrl}/?system=prover`);
   await expect(page.locator('.flow-input')).toHaveText('InputProblem · given to every step');
   await expect(page.locator('.flow-chip')).toHaveCount(0);
-  await expect(page.locator('.flow-card').nth(2).locator('.flow-meta')).toHaveText(
-    ' 3 · Outside check · uninvolved reviewer, max 1 retry',
-  );
+  await expectCardPattern(page.locator('.flow-card').nth(2), 3, 'Outside check', {
+    actors: '1 judge',
+    config: 'max 1 retry',
+    role: 'verify',
+  });
   // An outside check shows its acceptance rule
   await expect(page.locator('.flow-card').nth(2).locator('.flow-task')).toContainText(
     'Accept only a complete, sound proof',
@@ -2344,7 +2406,11 @@ test('authoring from blank: named in the title, folder name follows the name, an
   await angles.press('Enter');
   await angles.pressSequentially('Tone and voice.');
   await expect(inspector.getByLabel('Number of agents')).toHaveValue('4');
-  await expect(page.locator('.flow-card').first()).toContainText('1 · Work apart · 4 angles');
+  await expectCardPattern(page.locator('.flow-card').first(), 1, 'Work apart', {
+    actors: '4',
+    config: '4 angles · isolated',
+    role: 'explore',
+  });
 
   // A later step still sees what the user supplied, and the final output is named once.
   // Each new step goes after the one that is selected, which is the one just added
@@ -2560,8 +2626,15 @@ test('right panel: absent until something is selected; basics first, inputs alwa
   await agents.fill('');
   await agents.pressSequentially('12');
   await expect(agents).toHaveValue('12');
-  await expect(page.locator('.flow-card', { hasText: 'Extract separately' })).toContainText(
-    '1 · Work apart · 12 angles',
+  await expectCardPattern(
+    page.locator('.flow-card', { hasText: 'Extract separately' }),
+    1,
+    'Work apart',
+    {
+      actors: '12',
+      config: '3 angles · isolated',
+      role: 'explore',
+    },
   );
   await agents.fill('99');
   await agents.blur();
@@ -2822,7 +2895,9 @@ test('palette drag-and-drop: open canvas, start bar, and dropping onto a step ca
   await page.mouse.up();
 
   await expect(page.locator('.flow-card')).toHaveCount(5);
-  await expect(page.locator('.flow-card').nth(2)).toContainText('3 · Outside check');
+  await expectCardPattern(page.locator('.flow-card').nth(2), 3, 'Outside check', {
+    role: 'verify',
+  });
   await expect(page.locator('.flow-unread')).toHaveCount(0);
   await undoButton(page).click();
   await expect(page.locator('.flow-card')).toHaveCount(4);
@@ -2844,7 +2919,7 @@ test('palette drag-and-drop: open canvas, start bar, and dropping onto a step ca
   await page.mouse.up();
 
   await expect(page.locator('.flow-card')).toHaveCount(5);
-  await expect(page.locator('.flow-card').first()).toContainText('1 · Work alone');
+  await expectCardPattern(page.locator('.flow-card').first(), 1, 'Work alone', { role: 'develop' });
   await expect(page.locator('.flow-unread')).toHaveCount(0);
 
   // On a blank workflow, dropping anywhere on the open canvas adds the first step
@@ -2862,7 +2937,10 @@ test('palette drag-and-drop: open canvas, start bar, and dropping onto a step ca
   await page.mouse.up();
 
   await expect(page.locator('.flow-card')).toHaveCount(1);
-  await expect(page.locator('.flow-card').first()).toContainText('1 · Work apart');
+  await expectCardPattern(page.locator('.flow-card').first(), 1, 'Work apart', {
+    actors: '3',
+    role: 'explore',
+  });
 });
 
 test('example runs: view packaged examples from canvas and Run dialog, edit outputs, and persist across reloads', async ({
@@ -2966,7 +3044,11 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
     'data-icon',
     'unusual',
   );
-  await expect(page.locator('.flow-card').first()).toContainText('1 · Unusual options · 5 options');
+  await expectCardPattern(page.locator('.flow-card').first(), 1, 'Unusual options', {
+    actors: '1',
+    config: '5 options',
+    role: 'explore',
+  });
 
   // Inline "Change" link beside a disabled shared input checkbox jumps to Workflow inputs
   await inspector.getByRole('button', { name: 'Change' }).click();
@@ -2986,21 +3068,27 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
   // 2. Split & map: Split into parts has upper-limit cap toggle; Work each apart offers item-list picker when 2+ inputs & Max items under Advanced
   await placeFromPalette(page, 'Split & map');
   await expect(inspector.locator('.eyebrow')).toContainText('Split into parts');
-  await expect(page.locator('.flow-card').nth(1)).toContainText(
-    '2 · Split into parts · up to 4 parts',
-  );
+  await expectCardPattern(page.locator('.flow-card').nth(1), 2, 'Split into parts', {
+    actors: '1',
+    config: 'up to 4 parts',
+    role: 'develop',
+  });
   const splitCapCheck = inspector.getByLabel(/Use as an upper limit/);
   await expect(splitCapCheck).toBeChecked();
   await splitCapCheck.uncheck();
-  await expect(page.locator('.flow-card').nth(1)).toContainText('2 · Split into parts · 4 parts');
+  await expectCardPattern(page.locator('.flow-card').nth(1), 2, 'Split into parts', {
+    config: '4 parts',
+  });
 
   await page.locator('.flow-card-main').nth(2).click();
   await expect(inspector.locator('.eyebrow')).toContainText('Work each apart');
   await expect(inspector.getByLabel('Number of agents')).toHaveCount(0);
   await expect(inspector.getByLabel('Which input holds the items?')).toBeVisible();
-  await expect(page.locator('.flow-card').nth(2)).toContainText(
-    '3 · Work each apart · 1 per item · isolated',
-  );
+  await expectCardPattern(page.locator('.flow-card').nth(2), 3, 'Work each apart', {
+    actors: '1/item',
+    config: 'isolated',
+    role: 'develop',
+  });
   await openAdvanced(page);
   await expect(inspector.getByLabel('Max items to process')).toHaveValue('8');
 
@@ -3018,9 +3106,11 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
     .getByLabel(/Give each teammate a different role/)
     .fill('Lead architect\nRed-team skeptic\nEdge-case tester\nUser advocate');
   await expect(inspector.getByLabel('Team size')).toHaveValue('4');
-  await expect(page.locator('.flow-card').nth(3)).toContainText(
-    '4 · Work together · 4 roles · blind R1 → R2',
-  );
+  await expectCardPattern(page.locator('.flow-card').nth(3), 4, 'Work together', {
+    actors: '4',
+    config: '4 roles · blind R1 → R2',
+    role: 'develop',
+  });
 
   // 4. Choose surfaces top-level How many options to keep + dynamic chooseHint + 1-click Switch to Combine / Switch to Choose
   await placeFromPalette(page, 'Choose');
@@ -3039,18 +3129,22 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
     'data-icon',
     'synthesize',
   );
-  await expect(page.locator('.flow-card').nth(4)).toContainText(
-    '5 · Combine · keeps disagreements',
-  );
+  await expectCardPattern(page.locator('.flow-card').nth(4), 5, 'Combine', {
+    actors: '1',
+    config: 'keeps disagreements',
+    role: 'converge',
+  });
   await inspector.getByRole('button', { name: 'Switch to Choose' }).click();
   await expect(inspector.locator('.eyebrow')).toContainText('Choose');
 
   await placeFromPalette(page, 'Ask me');
   await expect(inspector.locator('.eyebrow')).toContainText('Ask me');
   await expect(inspector.getByText('This step needs')).toHaveCount(0);
-  await expect(page.locator('.flow-card').nth(5)).toContainText(
-    '6 · Ask me · pauses for your reply',
-  );
+  await expectCardPattern(page.locator('.flow-card').nth(5), 6, 'Ask me', {
+    actors: 'You',
+    config: 'pauses chat',
+    role: 'converge',
+  });
   await expect(inspector).toContainText('pauses the conversation to wait for your reply');
   await inspector
     .getByLabel('What should the user choose or approve?')
@@ -3071,9 +3165,11 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
   await retrySelect.selectOption(prevRetryTarget);
   await openAdvanced(page);
   await inspector.getByRole('spinbutton', { name: 'Number of outside reviewers' }).fill('2');
-  await expect(page.locator('.flow-card').nth(6)).toContainText(
-    '7 · Test a counterexample · 2 judges, max 1 retry',
-  );
+  await expectCardPattern(page.locator('.flow-card').nth(6), 7, 'Test a counterexample', {
+    actors: '2 judges',
+    config: 'max 1 retry',
+    role: 'verify',
+  });
   await expect(inspector.locator('.mini-code')).toContainText('flipped scenarios');
   await expect(inspector.locator('.mini-code')).toContainText('Return `ACCEPT` or `REJECT`');
   await expect(inspector.locator('.mini-code')).not.toContainText('REVISE');
@@ -3088,7 +3184,11 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
   await expect(page.locator('.checks-chip')).not.toContainText('to fix');
 
   await inspector.getByLabel('Start from an example').selectOption('image');
-  await expect(page.locator('.flow-card').first()).toContainText('main session');
+  await expectCardPattern(page.locator('.flow-card').first(), 1, 'Work alone', {
+    actors: '1',
+    config: 'main session',
+    role: 'develop',
+  });
   await openAdvanced(page);
   await inspector.getByLabel('Change step type').selectOption('outside-check');
   await expect(inspector.locator('.eyebrow')).toContainText('Outside check');
@@ -3103,12 +3203,16 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
     'data-icon',
     'synthesize',
   );
-  await expect(page.locator('.flow-card').nth(1)).toContainText(
-    '2 · Combine · keeps disagreements',
-  );
-  await expect(page.locator('.flow-card').nth(2)).toContainText(
-    '3 · Test a counterexample · max 1 retry',
-  );
+  await expectCardPattern(page.locator('.flow-card').nth(1), 2, 'Combine', {
+    actors: '1',
+    config: 'keeps disagreements',
+    role: 'converge',
+  });
+  await expectCardPattern(page.locator('.flow-card').nth(2), 3, 'Test a counterexample', {
+    actors: '1 judge',
+    config: 'max 1 retry',
+    role: 'verify',
+  });
 });
 
 test('Phase B: VERIFY visible above the fold at 1024x768, 2-step Split & map with single Undo, and edge-derived boundary cues', async ({

@@ -1435,7 +1435,11 @@ export function App() {
                 // A click on the empty canvas closes the right panel, and puts back a step
                 // type that was picked up.
                 const target = event.target as HTMLElement;
-                if (!target.closest('.flow-card, .flow-input, .flow-output, button, .step-menu')) {
+                if (
+                  !target.closest(
+                    '.flow-card, .flow-input, .flow-output, .flow-brief, button, .step-menu',
+                  )
+                ) {
                   closePanel();
                   setHeld(undefined);
                 }
@@ -1563,6 +1567,10 @@ export function App() {
             onSelectInputs={() => {
               setSelectedId('');
               setSidePanel('inputs');
+            }}
+            onSelectOutput={() => {
+              setSelectedId('');
+              setSidePanel('output');
             }}
             onShowDetails={() => {
               setSelectedId('');
