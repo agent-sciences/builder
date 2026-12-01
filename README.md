@@ -54,8 +54,9 @@ And open any public GitHub workflow directly in Studio via URL parameters (loade
 - `?repo=owner/repo&ref=main` — opens a single-workflow repo or a multi-workflow catalog
 - `?repo=owner/repo&ref=main&path=write-a-story` — opens a specific subfolder workflow
 - `?system=write-a-story` (or `?starter=write-a-story`) — opens a built-in starter
-- add `&task=A+bear` to prefill the first input. A link that carries an input opens the Run dialog on arrival, since that is the only place the input shows
+- add `&task=A+bear` to prefill the first input. Links with inputs open the Run dialog by default
 - use `input.<id>=value` for each named input, including multi-input workflows
+- add `&run=0` to open the workflow diagram first and prefill its inputs when the reader clicks **Run**
 - add `&run=1` to open the Run dialog on arrival without an input
 
 A link that cannot be opened (a missing repository, an unknown starter, a file from another schema version) shows that in place of a workflow. Studio never substitutes a different workflow, and never opens Run on one.

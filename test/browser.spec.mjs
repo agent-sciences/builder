@@ -579,18 +579,23 @@ test('a copy of a starter in the starter repository opens as the built-in starte
     return route.fulfill({ status: 404, body: 'Not found' });
   });
 
-  // This is the link the starter repository's README uses for "Edit in Studio"
-  const articleLink = `${baseUrl}/?repo=agent-sciences%2Fsystems&ref=main&path=prover&task=An+article+problem`;
+  // The article opens the workflow diagram and keeps its example ready for Run.
+  const articleLink = `${baseUrl}/?repo=agent-sciences%2Fsystems&ref=main&path=prover&run=0&task=An+article+problem`;
   await page.goto(articleLink);
   await expect(heading(page, 'The prover')).toBeVisible();
   expect(requested.length).toBeGreaterThan(0);
   await expect(page).toHaveURL(articleLink);
+  await expect(page.locator('.flow-card').first()).toBeVisible();
+  await expect(page.locator('.run-dialog')).toHaveCount(0);
   await page.reload();
+  await expect(heading(page, 'The prover')).toBeVisible();
+  await expect(page.locator('.run-dialog')).toHaveCount(0);
+  await openRun(page);
   await expect(page.getByRole('dialog').getByRole('textbox').first()).toHaveValue(
     'An article problem',
   );
   await page.keyboard.press('Escape');
-  expect(new URL(page.url()).searchParams.get('path')).toBe('prover');
+  await expect(page).toHaveURL(articleLink);
 
   // It is the built-in workflow: the starter list, no second list, no "loaded from"
   const menu = await openMenu(page);
@@ -608,8 +613,11 @@ test('a copy of a starter in the starter repository opens as the built-in starte
   await page.goto(`${baseUrl}/?system=prover`);
   await expect(heading(page, 'My prover')).toBeVisible();
 
-  // Opening the article again runs the published workflow and preserves the earlier edits.
+  // Opening the article again shows the published workflow and preserves the earlier edits.
   await page.goto(articleLink);
+  await expect(heading(page, 'The prover')).toBeVisible();
+  await expect(run).toHaveCount(0);
+  await openRun(page);
   await expect(run.getByRole('textbox').first()).toHaveValue('An article problem');
   await expect(run).toContainText('Run “The prover”');
   await page.keyboard.press('Escape');

@@ -150,14 +150,12 @@ function hasRunInputs(params: URLSearchParams): boolean {
   return params.has('task') || Array.from(params.keys()).some((key) => key.startsWith('input.'));
 }
 
-/**
- * A link that means "run this" opens the Run dialog on arrival. It says so with run=1, or by
- * carrying a first or named input: prefilled inputs are shown in that dialog.
- */
+/** Links with inputs open Run by default. Article links use run=0 to show the workflow first. */
 function opensRunDialog(): boolean {
   if (typeof window === 'undefined') return false;
   const params = new URLSearchParams(window.location.search);
-  return params.get('run') === '1' || hasRunInputs(params);
+  const run = params.get('run');
+  return run === '1' || (run !== '0' && hasRunInputs(params));
 }
 
 /** The repository the host page names as holding the built-in starters, if it names one. */
@@ -1117,9 +1115,9 @@ export function App() {
 
   const closeRun = () => {
     setRunOpen(false);
-    const namedInputs = Array.from(new URLSearchParams(window.location.search).keys()).filter(
-      (key) => key.startsWith('input.'),
-    );
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('run') === '0') return;
+    const namedInputs = Array.from(params.keys()).filter((key) => key.startsWith('input.'));
     dropUrlParams('run', 'task', ...namedInputs);
   };
 
