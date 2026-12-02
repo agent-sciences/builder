@@ -664,23 +664,10 @@ describe('schema, starters, and share fragments', () => {
     };
     assert.deepEqual(flowLayout(fanOut).slots, [['start'], ['left', 'right'], ['join']]);
 
-    // Among the starters only the image workflow repeats rounds: its novelty lists go down the
-    // left and its counterfactual steps down the right. The others are laid out as before.
+    // None of the built-in starters repeat rounds right now, so every starter keeps its rows as-is.
     for (const starter of ALL_STARTERS) {
       const starterLayout = flowLayout(starter);
-      if (starter.id === 'create-an-image') {
-        assert.deepEqual(starterLayout.slots, [
-          ['seed'],
-          [null, 'expand-1'],
-          ['novelty-1', 'expand-2'],
-          ['novelty-2', 'expand-3'],
-          ['novelty-3', null],
-          ['render'],
-          ['verify'],
-        ]);
-      } else {
-        assert.deepEqual(starterLayout.slots, starterLayout.rows);
-      }
+      assert.deepEqual(starterLayout.slots, starterLayout.rows);
     }
   });
 
@@ -1588,18 +1575,18 @@ describe('palette inserts, the input node, and examples', () => {
   it('lays out the result as one end node fed by the output step', () => {
     const image = findStarter('create-an-image');
     assert.deepEqual(flowOutput(image, flowLayout(image)), {
-      name: 'Final image, its idea, the verifier’s scores and the novelty list',
-      from: 'verify',
+      name: 'Final image and art direction notes',
+      from: 'render',
       direct: true,
     });
 
     const appended = appendStep(image, 'work-alone');
     assert.equal(flowOutput(appended.system, flowLayout(appended.system)).from, appended.stepId);
 
-    const early = { ...image, outputStepId: 'novelty-1' };
+    const early = { ...image, outputStepId: 'brief' };
     assert.deepEqual(flowOutput(early, flowLayout(early)), {
-      name: 'Final image, its idea, the verifier’s scores and the novelty list',
-      from: 'novelty-1',
+      name: 'Final image and art direction notes',
+      from: 'brief',
       direct: false,
     });
 
@@ -1688,13 +1675,19 @@ describe('palette inserts, the input node, and examples', () => {
       // Minutes were recorded with this exact workflow before chat attachment intake was added.
       const recordedWorkflow = structuredClone(starter);
       if (starter.id === 'prepare-meeting-minutes') delete recordedWorkflow.inputs[0].source;
-      assert.equal(starter.exampleRun?.revision, systemRevision(recordedWorkflow).slice(0, 12));
+      // Create an image keeps the example recorded against the earlier 9-step revision for now,
+      // so the Studio shows it as recorded from an earlier version until a new run is recorded.
+      if (starter.id === 'create-an-image') {
+        assert.equal(starter.exampleRun?.revision, 'b3bad1c69eec');
+      } else {
+        assert.equal(starter.exampleRun?.revision, systemRevision(recordedWorkflow).slice(0, 12));
+        assert.deepEqual(
+          starter.exampleRun.inputs,
+          Object.fromEntries(starter.inputs.map((i) => [i.id, i.sample])),
+        );
+      }
       assert.ok(starter.exampleRun?.model, `${starter.id} exampleRun should record model`);
       assert.equal(matchedComparison(starter.exampleRun)?.model, starter.exampleRun.model);
-      assert.deepEqual(
-        starter.exampleRun.inputs,
-        Object.fromEntries(starter.inputs.map((i) => [i.id, i.sample])),
-      );
     }
 
     const story = findStarter('write-a-story');

@@ -777,14 +777,14 @@ test('phone: a step’s settings open as a sheet, the title menu holds what left
 }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto(`${baseUrl}/?system=create-an-image`);
-  await expect(page.locator('.flow-card')).toHaveCount(9);
+  await expect(page.locator('.flow-card')).toHaveCount(4);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
 
   // Selecting a step opens its settings over the whole screen; Close goes back to the flow
-  await page.locator('.flow-card-main', { hasText: 'Write 5 options' }).click();
+  await page.locator('.flow-card-main', { hasText: 'Write image brief' }).click();
   const sheet = page.getByRole('complementary', { name: 'Step settings' });
   const sheetBox = await sheet.boundingBox();
   expect(sheetBox.y).toBe(0);
@@ -808,7 +808,7 @@ test('phone: a step’s settings open as a sheet, the title menu holds what left
   // since the chip that would say so is not on screen
   const alert = page.getByRole('button', { name: 'This workflow has a problem' });
   await expect(alert).toHaveCount(0);
-  await menu.getByRole('button', { name: '1 warning · ChatGPT (Paid)' }).click();
+  await menu.getByRole('button', { name: 'Ready · ChatGPT (Paid)' }).click();
   const checks = page.getByRole('dialog', { name: 'Platform checks' });
   await expect(checks).toBeVisible();
   await checks.getByLabel('Where will you run this?').selectOption('claude-paid');
@@ -1345,7 +1345,7 @@ test('the platform is a labelled choice in the top bar; the chip beside it state
   const chip = page.locator('.checks-chip');
   // The chip is a status and nothing else: it does not name the platform, which a reader took
   // for part of a status and not for something they could change
-  await expect(chip).toHaveText('1 warning');
+  await expect(chip).toHaveText('Ready');
   // The choice is the one select in the bar, with its label beside it
   const platform = barPlatform(page);
   await expect(page.locator('.studio-header select')).toHaveCount(1);
@@ -1363,27 +1363,27 @@ test('the platform is a labelled choice in the top bar; the chip beside it state
   const panel = await openChecks(page);
   await expect(panel.getByLabel('Where will you run this?')).toBeHidden();
   await expect(panel).toBeFocused();
-  await expect(panel).toContainText('may hit rate limits on ChatGPT (Paid)');
-  await expect(panel).toContainText('About 15 agent runs.');
+  await expect(panel).toContainText('No problems on ChatGPT (Paid).');
+  await expect(panel).toContainText('About 6–8 agent runs.');
 
   // Saying you are on Claude turns the chip into a blocker and marks the step in plain words
   await platform.selectOption('claude-paid');
   await expect(chip).toHaveText('Won’t run on Claude (Paid)');
-  await expect(page.locator('.flow-card', { hasText: 'Sample 3 and render' })).toContainText(
+  await expect(page.locator('.flow-card', { hasText: 'Generate image' })).toContainText(
     'Needs image generation, which Claude (Paid) can’t do',
   );
 
   // Each finding links to its step
   await expect(panel).toContainText('does not support image generation');
-  await panel.getByRole('button', { name: 'Sample 3 and render' }).click();
+  await panel.getByRole('button', { name: 'Generate image' }).click();
   await expect(panel).toHaveCount(0);
-  await expect(page.getByLabel('Step name')).toHaveValue('Sample 3 and render');
+  await expect(page.getByLabel('Step name')).toHaveValue('Generate image');
 
-  // Back on ChatGPT the workflow has its rate-limit warning. Other platforms can be checked too, with each
+  // Back on ChatGPT the workflow is ready. Other platforms can be checked too, with each
   // result beside its box. The chip keeps its own answer and names their problems beside it
   await openChecks(page);
   await platform.selectOption('chatgpt-paid');
-  await expect(chip).toHaveText('1 warning');
+  await expect(chip).toHaveText('Ready');
   const others = panel.getByRole('group', { name: 'Also show problems on' });
   await expect(others.getByRole('checkbox')).toHaveCount(4);
   await panel.getByRole('checkbox', { name: 'Claude (Paid)' }).check();
@@ -1400,12 +1400,12 @@ test('the platform is a labelled choice in the top bar; the chip beside it state
   );
   const chipText = chip.locator('.checks-chip-text');
   const chipAlso = chip.locator('.checks-chip-also');
-  await expect(chipText).toHaveText('1 warning');
+  await expect(chipText).toHaveText('Ready');
   await expect(chipAlso).toHaveText('2 problems on 2 other platforms');
 
   // The step they concern says so on its card, under nothing of its own on ChatGPT
   const imageCard = page.locator('.flow-card', {
-    hasText: 'Sample 3 and render',
+    hasText: 'Generate image',
   });
   await expect(imageCard.locator('.flow-finding')).toHaveText(
     'Won’t run on Claude (Paid) or Codex',
@@ -1432,8 +1432,7 @@ test('the platform is a labelled choice in the top bar; the chip beside it state
   const shareChecks = page.locator('.share-checks');
   await expect(shareChecks).toContainText('People you share this with may hit these');
   await expect(shareChecks).toContainText('Claude (Paid) does not support image generation');
-  await expect(shareChecks).toContainText('may hit rate limits on ChatGPT (Paid)');
-  await expect(shareChecks.locator('li')).toHaveCount(2);
+  await expect(shareChecks.locator('li')).toHaveCount(1);
   // …and leads back to the checks, where the box can be cleared
   await shareChecks.getByRole('button', { name: 'Show platform checks' }).click();
   await expect(shareChecks).toHaveCount(0);
