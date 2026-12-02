@@ -67,6 +67,7 @@ import {
   isUnmodifiedStarter,
   loadFromGitHub,
   matchOfficialStarter,
+  matchedComparison,
   matchesRecipeExactly,
   mergeRepoIndex,
   newBlankSystem,
@@ -1469,7 +1470,7 @@ describe('palette inserts, the input node, and examples', () => {
   it('lays out the result as one end node fed by the output step', () => {
     const image = findStarter('create-an-image');
     assert.deepEqual(flowOutput(image, flowLayout(image)), {
-      name: 'Final image and art direction notes',
+      name: 'Final image, its idea and the novelty list',
       from: 'render',
       direct: true,
     });
@@ -1477,10 +1478,10 @@ describe('palette inserts, the input node, and examples', () => {
     const appended = appendStep(image, 'work-alone');
     assert.equal(flowOutput(appended.system, flowLayout(appended.system)).from, appended.stepId);
 
-    const early = { ...image, outputStepId: 'brief' };
+    const early = { ...image, outputStepId: 'novelty-1' };
     assert.deepEqual(flowOutput(early, flowLayout(early)), {
-      name: 'Final image and art direction notes',
-      from: 'brief',
+      name: 'Final image, its idea and the novelty list',
+      from: 'novelty-1',
       direct: false,
     });
 
@@ -1571,6 +1572,11 @@ describe('palette inserts, the input node, and examples', () => {
       if (starter.id === 'prepare-meeting-minutes') delete recordedWorkflow.inputs[0].source;
       assert.equal(starter.exampleRun?.revision, systemRevision(recordedWorkflow).slice(0, 12));
       assert.ok(starter.exampleRun?.model, `${starter.id} exampleRun should record model`);
+      assert.equal(matchedComparison(starter.exampleRun)?.model, starter.exampleRun.model);
+      assert.deepEqual(
+        starter.exampleRun.inputs,
+        Object.fromEntries(starter.inputs.map((i) => [i.id, i.sample])),
+      );
     }
 
     const story = findStarter('write-a-story');
@@ -1604,6 +1610,13 @@ describe('palette inserts, the input node, and examples', () => {
     assert.equal(bundle.readme.includes('Every Two Hours'), false);
     assert.ok(bundle.readme.includes('[**See an example run →**](./example-run.md)'));
     assert.ok(bundle.exampleRunMd?.includes('Every Two Hours'));
+    assert.deepEqual(
+      parseSystemJson(bundle.json).exampleRun.singlePrompt,
+      story.exampleRun.singlePrompt,
+    );
+    assert.ok(bundle.exampleRunMd?.includes('## Single-prompt output'));
+    assert.ok(bundle.exampleRunMd?.includes(story.exampleRun.singlePrompt.output));
+    assert.ok(!bundle.readme.includes('Windfalls'));
     assert.equal(bundle.exampleRunMd?.includes('earlier version'), false);
 
     const { exampleRun: _dropped, ...noExample } = story;
@@ -1642,16 +1655,17 @@ describe('palette inserts, the input node, and examples', () => {
 
 describe('Phase A pre-publish fixes', () => {
   it('emits scratch output file paths and named verified artifacts on Outside check steps', () => {
-    const image = findStarter('create-an-image');
-    const claudeCodePrompt = compileCompletePrompt(image, 'claude-code');
+    const minutes = findStarter('prepare-meeting-minutes');
+    const withFollowup = appendStep(minutes, 'work-alone').system;
+    const claudeCodePrompt = compileCompletePrompt(withFollowup, 'claude-code');
     assert.match(
       claudeCodePrompt,
-      /- \*\*Output artifact:\*\* `Checked brief` → write to `\/tmp\/agent-system-create-an-image-<run-id>\/03-checked-brief\.md`/,
+      /- \*\*Output artifact:\*\* `Verified minutes` → write to `\/tmp\/agent-system-prepare-meeting-minutes-<run-id>\/03-verified-minutes\.md`/,
     );
-    assert.match(claudeCodePrompt, /forward the verified `Image brief` as `Checked brief`/);
+    assert.match(claudeCodePrompt, /forward the verified `Draft minutes` as `Verified minutes`/);
     assert.match(
       claudeCodePrompt,
-      /`Checked brief` \*\(from Step 3 · Check image brief\)\* \(`\/tmp\/agent-system-create-an-image-<run-id>\/03-checked-brief\.md`\)/,
+      /`Verified minutes` \*\(from Step 3 · Verify minutes\)\* \(`\/tmp\/agent-system-prepare-meeting-minutes-<run-id>\/03-verified-minutes\.md`\)/,
     );
 
     const prover = findStarter('prover');
@@ -1663,7 +1677,6 @@ describe('Phase A pre-publish fixes', () => {
       /- \*\*Output artifact:\*\* `Verified proof` → write to `\/tmp\/agent-system-prover-<run-id>\/03-verified-proof\.md`/,
     );
 
-    const minutes = findStarter('prepare-meeting-minutes');
     assert.match(
       compileCompletePrompt(minutes, 'chatgpt-paid'),
       /forward the verified `Draft minutes` as `Verified minutes`/,
@@ -1774,13 +1787,15 @@ describe('Phase A pre-publish fixes', () => {
     );
     assert.match(defaultRetryPrompt, /Unless halted by an earlier check/);
 
-    // Custom author continuation rule (create-an-image) is preserved verbatim
-    const imagePrompt = compileCompletePrompt(findStarter('create-an-image'), 'chatgpt-paid');
+    const customRetry = structuredClone(withDefaultRetry);
+    customRetry.steps[1].retry.onExhausted =
+      'Proceed with the clearest draft and flag unresolved figures.';
+    const customPrompt = compileCompletePrompt(customRetry, 'chatgpt-paid');
     assert.match(
-      imagePrompt,
-      /If the retry limit is reached without acceptance: proceed with the clearest brief and note any remaining trade-off\./,
+      customPrompt,
+      /If the retry limit is reached without acceptance: proceed with the clearest draft and flag unresolved figures\./,
     );
-    assert.doesNotMatch(imagePrompt, /Unless halted by an earlier check/);
+    assert.doesNotMatch(customPrompt, /Unless halted by an earlier check/);
   });
 
   it('prevents withCheckDefaults from leaking restricted inputs while wiring Verify against source', () => {
@@ -2990,11 +3005,47 @@ describe('Architectural contracts, graph invariants, and bug regressions', () =>
     assert.equal(restoredDraft.steps[0].name, '   ');
   });
 
+  it('only compares two recorded outputs with the same known model', () => {
+    const recording = findStarter('write-a-story').exampleRun;
+    for (const model of ['', undefined, 'Claude Fable 5.2 Extra']) {
+      const example = { ...recording, singlePrompt: { ...recording.singlePrompt, model } };
+      assert.equal(matchedComparison(example), undefined);
+      assert.ok(
+        !formatExampleRunDocument({
+          ...findStarter('write-a-story'),
+          exampleRun: example,
+        }).includes('## Single-prompt output'),
+      );
+    }
+    assert.equal(matchedComparison({ ...recording, model: undefined }), undefined);
+    assert.equal(matchedComparison({ ...recording, output: '  ' }), undefined);
+  });
+
+  it('preserves both recorded images through import, Markdown, and ZIP export', () => {
+    const image = findStarter('create-an-image');
+    const bundle = buildGitHubBundle(image);
+    const pair = matchedComparison(parseSystemJson(bundle.json).exampleRun);
+    const zip = Buffer.from(buildBundleZip(bundle.exampleImages));
+    for (const [name, recorded] of [
+      ['workflow-output.webp', pair.workflowImage],
+      ['single-prompt-output.webp', pair.direct.image],
+    ]) {
+      const bytes = Buffer.from(bundle.exampleImages[name]);
+      assert.ok(bytes.equals(Buffer.from(recorded.webp, 'base64')));
+      assert.equal(bytes.toString('ascii', 8, 12), 'WEBP');
+      assert.ok(zip.includes(bytes));
+      assert.ok(bundle.exampleRunMd.includes(`(./${name})`));
+    }
+    assert.notEqual(pair.workflowImage.webp, pair.direct.image.webp);
+    const invalid = structuredClone(image);
+    invalid.exampleRun.image.webp = 'UklGRgAAAAAAAAAA';
+    assert.throws(() => parseSystemJson(JSON.stringify(invalid)));
+  });
+
   it('parses Markdown across all 5 starters recorded example outputs cleanly (SafeMarkdown)', () => {
     for (const starter of ALL_STARTERS) {
-      const output = starter.exampleRun?.output ?? '';
-      assert.ok(output.length > 0, `${starter.id} should have recorded example output`);
-      const blocks = parseSafeMarkdown(output);
+      const { output, singlePrompt } = starter.exampleRun;
+      const blocks = [output, singlePrompt.output].flatMap(parseSafeMarkdown);
       assert.ok(blocks.length > 0, `${starter.id} parsed blocks should be non-empty`);
       // Confirm no heading block keeps leading ### syntax
       for (const block of blocks) {
@@ -3016,6 +3067,23 @@ describe('Architectural contracts, graph invariants, and bug regressions', () =>
     assert.ok(table, 'prepare-meeting-minutes should parse Action items as a table');
     assert.deepEqual(table.headers, ['Item', 'Owner', 'Due date', 'Quote']);
     assert.ok(table.rows.length >= 4);
+    const minutes = findStarter('prepare-meeting-minutes').exampleRun;
+    const directMinutes = parseSafeMarkdown(minutes.singlePrompt.output);
+    assert.equal(directMinutes.filter((block) => block.kind === 'table').length, 2);
+    const ranks = parseSafeMarkdown('Introduction\n##### Decision\n###### Evidence');
+    assert.deepEqual(
+      ranks.filter((b) => b.kind === 'heading').map((b) => b.level),
+      [5, 6],
+    );
+    const directProof = parseSafeMarkdown(findStarter('prover').exampleRun.singlePrompt.output);
+    assert.deepEqual(
+      directProof.filter((block) => block.kind === 'ol').map((b) => b.items.length),
+      [5],
+    );
+    const [resumed] = parseSafeMarkdown('7. A finding\n   - Its evidence\n\n8. The next finding');
+    assert.equal(resumed.start, 7);
+    assert.equal(resumed.items.length, 2);
+    assert.equal(resumed.items[0].children[0].items[0].text, 'Its evidence');
     const ulWithNested = minutesBlocks.find(
       (b) => b.kind === 'ul' && b.items.some((item) => (item.children?.length ?? 0) > 0),
     );

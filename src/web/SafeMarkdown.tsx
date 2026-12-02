@@ -27,7 +27,11 @@ function renderInline(tokens: InlineToken[], keyPrefix: string): ReactNode[] {
 function renderList(block: MarkdownListBlock, keyPrefix: string, depth = 0): ReactNode {
   const Tag = block.kind;
   return (
-    <Tag key={keyPrefix} className={depth === 0 ? 'safe-md-list' : 'safe-md-sublist'}>
+    <Tag
+      key={keyPrefix}
+      start={block.start}
+      className={depth === 0 ? 'safe-md-list' : 'safe-md-sublist'}
+    >
       {block.items.map((item, idx) => (
         <li key={`${keyPrefix}-li-${idx}`}>
           {renderInline(parseInlineMarkdown(item.text), `${keyPrefix}-li-${idx}`)}
@@ -60,8 +64,15 @@ export function SafeMarkdown({ text, className }: { text: string; className?: st
               </Tag>
             );
           }
-          case 'paragraph':
-            return <p key={key}>{renderInline(parseInlineMarkdown(block.text), key)}</p>;
+          case 'paragraph': {
+            const tokens = parseInlineMarkdown(block.text);
+            const standaloneStrong = tokens.length === 1 && tokens[0].kind === 'strong';
+            return (
+              <p key={key} className={standaloneStrong ? 'safe-md-bold-line' : undefined}>
+                {renderInline(tokens, key)}
+              </p>
+            );
+          }
           case 'ul':
           case 'ol':
             return renderList(block, key);

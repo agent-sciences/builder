@@ -93,6 +93,7 @@ export function RunDialog({
   editedFromHosted,
   sourceLabel,
   onShowExample,
+  onCompare,
   onSwitchStarter,
   onSelectStep,
   onSelectInputs,
@@ -114,6 +115,7 @@ export function RunDialog({
   sourceLabel?: string;
   /** Opens the packaged example run walkthrough when the workflow includes one. */
   onShowExample?: () => void;
+  onCompare?: () => void;
   /** Switches to a fast practical starter (e.g. from The prover's fast-trial nudge). */
   onSwitchStarter?: (starterId: string) => void;
   /** Closes the dialog and jumps directly to a step with a validation error. */
@@ -247,6 +249,15 @@ export function RunDialog({
               <button type="button" className="link-btn" onClick={onShowExample}>
                 See an example run
               </button>
+              {onCompare && (
+                <>
+                  {' '}
+                  ·{' '}
+                  <button type="button" className="link-btn" onClick={onCompare}>
+                    Compare with simple prompting
+                  </button>
+                </>
+              )}
               {system.id === 'prover' && onSwitchStarter && (
                 <span className="muted run-fast-nudge">
                   {' '}

@@ -2616,6 +2616,12 @@ body[data-drag-step] .flow-add {
   font-weight: 600;
   color: var(--ink);
 }
+.flow-example-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .flow-example-btn {
   display: inline-flex;
   align-items: center;
@@ -2726,6 +2732,47 @@ dialog.modal.example-dialog[open] {
   background: var(--tint-green);
   border-color: #9ec0b1;
 }
+.single-prompt-form {
+  display: grid;
+  gap: 10px;
+}
+.example-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  margin: 10px 0;
+}
+@media (min-width: 761px) {
+  dialog.modal.comparison-dialog {
+    width: min(1060px, calc(100vw - 36px));
+  }
+}
+.comparison-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.comparison-columns > section {
+  min-width: 0;
+  max-height: 72dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.comparison-columns > section > h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 1.12rem;
+}
+.comparison-columns .safe-md {
+  margin-top: 12px;
+}
+.comparison-columns .safe-md-table {
+  min-width: 28rem;
+}
 .example-card-label {
   font-size: 0.84rem;
   font-weight: 600;
@@ -2799,6 +2846,18 @@ dialog.modal.example-dialog[open] {
   background: #fff;
 }
 @media (max-width: 760px) {
+  .comparison-columns {
+    flex: 1;
+    gap: 6px;
+    padding: 10px 8px;
+  }
+  .comparison-columns > section {
+    max-height: none;
+    padding: 10px 8px;
+  }
+  .comparison-columns > section > h3 {
+    font-size: 1rem;
+  }
   .example-dialog .modal-head {
     padding: 14px 16px 10px;
   }
@@ -2825,7 +2884,10 @@ dialog.modal.example-dialog[open] {
 .safe-md p {
   margin: 0;
 }
-.safe-md-h3 {
+/* Models use different Markdown ranks and standalone bold text for equivalent section headings. */
+.safe-md-h3,
+.comparison-columns .safe-md-h4,
+.comparison-columns .safe-md-bold-line {
   margin: 6px 0 0;
   font-family: var(--display);
   font-size: 1.06rem;
@@ -2839,6 +2901,9 @@ dialog.modal.example-dialog[open] {
   font-weight: 650;
   line-height: 1.32;
   color: var(--ink);
+}
+.comparison-columns :is(.safe-md-h3, .safe-md-h4, .safe-md-bold-line) strong {
+  font-weight: inherit;
 }
 .safe-md > :first-child {
   margin-top: 0;

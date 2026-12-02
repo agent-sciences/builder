@@ -95,6 +95,8 @@ export async function main(args = process.argv.slice(2)) {
       if (wf.exampleRunMd) {
         writes.push(writeFile(resolve(dir, 'example-run.md'), wf.exampleRunMd, 'utf8'));
       }
+      for (const [name, bytes] of Object.entries(wf.exampleImages))
+        writes.push(writeFile(resolve(dir, name), bytes));
       await Promise.all(writes);
     }
     console.log(`Wrote ${Object.keys(bundle.workflows).length} workflows to ${outDir}`);
@@ -151,6 +153,8 @@ export async function main(args = process.argv.slice(2)) {
     if (bundle.exampleRunMd) {
       writes.push(writeFile(resolve(outDir, 'example-run.md'), bundle.exampleRunMd, 'utf8'));
     }
+    for (const [name, bytes] of Object.entries(bundle.exampleImages))
+      writes.push(writeFile(resolve(outDir, name), bytes));
     await Promise.all(writes);
     console.log(`Wrote GitHub bundle (rev ${bundle.revision}) to ${outDir}`);
     return;

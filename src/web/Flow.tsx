@@ -41,6 +41,7 @@ import { alsoStepNote } from './ChecksChip.tsx';
 import {
   AgentIcon,
   BranchIcon,
+  CompareIcon,
   CopyIcon,
   ExampleIcon,
   PencilIcon,
@@ -262,6 +263,7 @@ export function Flow({
   onSelectOutput,
   onShowDetails,
   onShowExample,
+  onCompare,
   onPrepend,
   onInsert,
   onInsertAfter,
@@ -297,6 +299,7 @@ export function Flow({
   onShowDetails?: () => void;
   /** Opens the packaged example run walkthrough when the workflow includes one. */
   onShowExample?: () => void;
+  onCompare?: () => void;
   onPrepend?: (itemId: RailItemId) => void;
   onInsert?: (itemId: RailItemId, fromId: string, toId: string) => void;
   onInsertAfter?: (itemId: RailItemId, afterId: string) => void;
@@ -750,10 +753,30 @@ export function Flow({
                   )}
                 </h2>
                 {hasExample && (
-                  <button type="button" className="small flow-example-btn" onClick={onShowExample}>
-                    <ExampleIcon size={13} />
-                    <span>See example output</span>
-                  </button>
+                  <div className="flow-example-actions">
+                    <button
+                      type="button"
+                      className="small flow-example-btn"
+                      onClick={onShowExample}
+                    >
+                      <ExampleIcon size={13} />
+                      <span>See example output</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="small flow-example-btn"
+                      disabled={!onCompare}
+                      title={
+                        onCompare
+                          ? undefined
+                          : 'A comparison needs two recorded answers for the same input and model.'
+                      }
+                      onClick={onCompare}
+                    >
+                      <CompareIcon size={13} />
+                      <span>Compare with simple prompting</span>
+                    </button>
+                  </div>
                 )}
               </div>
               {hasDescription && (

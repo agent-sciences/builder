@@ -1,3 +1,8 @@
+import storyExample from './examples/write-a-story.json' with { type: 'json' };
+import minutesExample from './examples/prepare-meeting-minutes.json' with { type: 'json' };
+import imageExample from './examples/create-an-image.json' with { type: 'json' };
+import proverExample from './examples/prover.json' with { type: 'json' };
+import reviewExample from './examples/review-a-draft.json' with { type: 'json' };
 import { systemRevision, type AgentSystem, type RepoIndex } from './schema.ts';
 import { autoLayout } from './graph.ts';
 
@@ -60,31 +65,7 @@ const writeAStory: AgentSystem = autoLayout({
       outputLabel: 'Finished story',
     },
   ],
-  exampleRun: {
-    revision: 'af5a18020fd2',
-    model: 'Claude Fable 5.2 High',
-    mode: '4 fresh subagents (claude.ai Auto)',
-    stats: '~4m 09s · 4 subagents',
-    output:
-      'Every Two Hours\n\n' +
-      'By Wednesday night I knew the file by heart. G-417’s collar logs a position every two hours. From the third of September until the afternoon of the eleventh, every fix sat in the huckleberry basins on the far side of the pass, forty kilometres from the cutbank where Dale Pruett was found. Then the points came over the divide in a line, down the Kispiox drainage, and stopped at him.\n\n' +
-      'The pathologist’s first estimate was the ninth. It was set aside because my brother told the RCMP he had seen Dale at the landing on the morning of the tenth, strapping a jerry can to the quad. Cal’s morning pushed the death late enough to meet the bear’s arrival. A sow who kills a surveyor gets a helicopter at first light Thursday. A sow who crosses a pass to a two-day-old carcass is doing what I have watched her do for three seasons with moose.\n\n' +
-      'So the file cleared her, provided Dale was already dead on the ninth. Provided Cal had seen nobody.\n\n' +
-      'I drove out to his trailer with the laptop on the passenger seat. He had the porch light off and the television on with no sound. I told him where she’d been and on which days. “Tell me about the tenth,” I said.\n\n' +
-      'He looked at the laptop instead of me. He never asked what a collar could prove. That was when I knew, before he said anything.\n\n' +
-      '“They’ve already got their answer,” he said. “Everybody’s settled. It’s a bear, Tess. There’s more of them.”\n\n' +
-      '“There’s one of her.”\n\n' +
-      '“You lose a file. Batteries die. You told me yourself half those collars quit.”\n\n' +
-      'I waited for him to give me a reason I could carry instead, a mix-up of days, a different man at the landing. He picked at the tape on his thumb. He had packed gear for Dale all summer, and I knew he was owed for most of it, because Mom had been covering his pad rent.\n\n' +
-      '“You could just not,” he said. “That’s all I’m asking. You don’t have to do anything.”\n\n' +
-      'I said I’d see him, which was what we always said.\n\n' +
-      'I didn’t go home. I parked behind the conservation office, where the wifi reaches the lot, and sat with the heater ticking. At four I attached the file and wrote three sentences to the conservation officer and the constable: the dates, the distance, and that the first estimate should be looked at again alongside the statement that replaced it. I did not write my brother’s name. I didn’t need to. I pressed send and watched the bar fill.\n\n' +
-      'I kept the laptop open on my knees and waited. At 5:40 the sky over the ridge was the grey of a dishrag and the reply came in, one line. Flight stood down pending review. I shut the lid and found I’d had one hand on the wheel the whole time, parked.\n\n' +
-      'It took six days. Cal told them he and Dale had argued over wages on the ninth, at the top of the cutbank, that Dale stepped back and went over, that he looked down for a while and then drove to town and made up a morning. They charged him. I heard it from the constable. My mother has not picked up since. I call each Sunday and let the phone ring its full count before the machine takes it.\n\n' +
-      'G-417 denned in November on a north slope above the basins. Not one fix that autumn, or after she came out in spring, fell within ten kilometres of a road.\n\n' +
-      'The collar is built to drop off on a date. In July it did, and sent its mortality tone, which means only that it has stopped moving. I hiked in alone, nine hours, and found it in the fireweed with the bolt blown clean and a few guard hairs still caught under the housing. I picked the hairs out and put them in my shirt pocket. The collar I carried down in both hands, every two hours of it.',
-    note: 'Genuine recorded run (n = 1, 2026-12-01) on Topic: "A bear". All 4 steps ran in separate fresh subagents; the web UI does not export intermediate subagent transcripts.',
-  },
+  exampleRun: storyExample,
 });
 
 const prepareMeetingMinutes: AgentSystem = autoLayout({
@@ -147,44 +128,7 @@ const prepareMeetingMinutes: AgentSystem = autoLayout({
       outputLabel: 'Verified minutes',
     },
   ],
-  exampleRun: {
-    revision: '6ba14d41e7a5',
-    model: 'Claude Fable 5.2 High',
-    mode: '5 fresh subagents (claude.ai Auto)',
-    stats: '~1m 55s · 5 subagents · ACCEPT pass 1',
-    output:
-      'The independent check returned ACCEPT on the first pass, so no retry was needed.\n\n' +
-      '### Decisions\n' +
-      '- Tuesday hours extend from 5 PM to 7 PM, starting July 8. This was agreed by assent, not stated as a formal decision: Maya asked it as a question, Devon and Priya confirmed, and Maya closed with “Great.”\n' +
-      '  - Maya: “First item: Tuesday evening hours. Can we extend from 5 PM to 7 PM starting July 8?”\n' +
-      '  - Devon: “Front desk can cover Tuesdays until 7 PM starting July 8.”\n' +
-      '  - Priya: “Works for nursing too.”\n' +
-      '- Saturday mornings are on hold, to be revisited after two weeks. The pilot was neither approved nor rejected.\n' +
-      '  - Maya: “Fair point. Let us hold off on Saturdays and revisit after two weeks.”\n\n' +
-      '### Action items\n' +
-      '| Item | Owner | Due date | Quote |\n' +
-      '| --- | --- | --- | --- |\n' +
-      '| Update online booking slots (Priya’s own commitment, not a group decision) | Priya | July 2 | Priya: “I will update online booking slots by July 2.” |\n' +
-      '| Cover the front desk on Tuesdays until 7 PM | Front desk (stated by Devon; no individual named) | TBD (coverage starts July 8, which is a start date, not a deadline) | Devon: “Front desk can cover Tuesdays until 7 PM starting July 8.” |\n' +
-      '| Draft a bilingual Spanish/English flyer for the waiting room (need stated, nobody took it on) | Unassigned | TBD | Maya: “Someone also needs to draft a bilingual Spanish/English flyer for the waiting room.” |\n' +
-      '| Revisit the Saturday question | Unassigned | TBD (“after two weeks”; no calendar date or start point given) | Maya: “Let us hold off on Saturdays and revisit after two weeks.” |\n\n' +
-      '### Open questions\n' +
-      '- Whether to pilot Saturday mornings in August. Deferred, not decided. The August timing appears only in Devon’s question, and he says nothing in the transcript after Priya’s objection.\n' +
-      '  - Devon: “Second item—should we pilot Saturday mornings in August?”\n' +
-      '- Nursing overtime if Saturdays are added. Priya raised this risk and it is the reason for the hold; it is not resolved.\n' +
-      '  - Priya: “I am worried about nursing overtime.”\n' +
-      '- Whether a review of the first two Tuesdays was actually adopted, and who would run it. Priya asked for it. Maya’s reply accepts the concern but explicitly confirms only the hold and a revisit “after two weeks”, so the review can be read as implied or as not agreed.\n' +
-      '  - Priya: “Can we review the first two Tuesdays first?”\n' +
-      '  - Maya: “Fair point. Let us hold off on Saturdays and revisit after two weeks.”\n' +
-      '- When “after two weeks” falls. The transcript does not say when the two weeks start, and nobody was named to bring the topic back.\n' +
-      '- Who drafts the bilingual flyer, and by when. Maya said “Someone”; nobody volunteered and no date was mentioned.\n\n' +
-      '### Verification summary\n' +
-      '- Quotes: all are verbatim from the transcript; two are exact substrings of a longer line.\n' +
-      '- Owners and dates: none were invented. The flyer and the Saturday revisit are marked Unassigned/TBD.\n' +
-      '- Disagreement preserved: Priya’s overtime concern and the unsettled status of the “first two Tuesdays” review are kept as open, not folded into the decision.\n' +
-      '- Weakest item: the front-desk row. Devon’s “can cover” confirms capacity more than it assigns a task, and the owner is a function, not a person. The evaluator passed it because the row says so and adds nothing beyond the transcript.',
-    note: 'Genuine recorded run (n = 1, 2026-12-01) on the sample clinic transcript. Step 1 ran 3 isolated subagents in parallel; Steps 2 and 3 ran in fresh subagents.',
-  },
+  exampleRun: minutesExample,
 });
 
 const createAnImage: AgentSystem = autoLayout({
@@ -192,81 +136,101 @@ const createAnImage: AgentSystem = autoLayout({
   id: 'create-an-image',
   name: 'Create an image',
   description:
-    'Turns a concept into an image: explores three visual directions, picks the strongest, checks the brief, then generates the image.',
+    'Turns a concept into an image by building a list of novel ideas. One agent writes 5 options. For 3 iterations, 3 options are sampled at random with code: from those 5 at first, then from the new options of the iteration before. One agent for each sampled option writes 5 counterfactual options, and a novelty agent adds to the list only the ideas that are very new. Then 3 ideas are sampled from the list and rendered, and one of the three images is picked at random with code as the final image.',
   inputs: [
     {
       id: 'concept',
       name: 'Concept',
-      sample: 'A cozy lighthouse kept by a bear at dusk',
+      sample: 'A bear taking care of a lighthouse',
       shared: false,
       required: true,
     },
   ],
-  outputName: 'Final image and art direction notes',
+  outputName: 'Final image, its idea and the novelty list',
   outputStepId: 'render',
   steps: [
     {
-      id: 'directions',
-      kind: 'parallel',
-      name: 'Explore directions',
-      members: 3,
-      task: 'Pitch one distinct visual composition for the concept: specify camera framing, lighting, color palette, focal detail, and mood.',
-      roles: [
-        'Cinematic wide shot emphasizing atmosphere, scale, and dramatic light.',
-        'Storybook illustration emphasizing warm handcrafted texture and character detail.',
-        'Graphic editorial poster emphasizing bold silhouette, negative space, and color contrast.',
-      ],
+      id: 'seed',
+      name: 'Write 5 options',
       inputs: ['$input:concept'],
-      outputLabel: '3 visual pitches',
+      outputLabel: '5 options',
+      kind: 'single',
+      task: 'Write 5 options for a picture of the concept: 5 different ideas, not 5 versions of one. Give each as two to four sentences that someone who has read only the concept would understand, saying what the picture shows, the moment, the viewpoint and the look, concrete enough to render as written and to check an image against. Label them `S1`–`S5`.',
+      outputMode: 'single',
     },
     {
-      id: 'brief',
-      kind: 'choose',
-      name: 'Write image brief',
-      keepCount: 1,
-      task: 'Select the strongest visual direction for the concept and expand it into a crisp, concrete image-generation prompt (subject, setting, lighting, composition, style, and details to avoid). Drop the unselected directions.',
-      inputs: ['$input:concept', 'directions'],
-      outputLabel: 'Image brief',
+      id: 'expand-1',
+      name: 'Counterfactuals, iteration 1',
+      inputs: ['$input:concept', 'seed'],
+      outputLabel: 'New options 1',
+      capabilities: ['code-execution'],
+      kind: 'map',
+      task: '**Coordinator:** sample 3 options from the 5 options uniformly at random with code (for example Python’s `random.sample`), not by choosing and not by asking an agent. If you cannot run code, say so in the execution note. The 3 items are the 3 sampled options, one worker each. Give each worker the concept and its one option, and nothing else. When the workers have returned, label the 15 new options `1.1`–`1.15`, each with the label of the option it came from. **Worker:** write 5 counterfactual options from the option you were given. For each, name one thing that option takes for granted about the concept or the picture, suppose the opposite is true, and write the picture that follows. Overturn a different assumption each time. Put the overturned assumption on one line, then the new option as two to four sentences that someone who has read only the concept would understand, saying what the picture shows, the moment, the viewpoint and the look, concrete enough to render as written and to check an image against.',
+      maxItems: 3,
+      listInput: 'seed',
     },
     {
-      id: 'brief-check',
-      kind: 'check',
-      name: 'Check image brief',
-      strategy: 'criteria',
-      criterion:
-        'Accept only if the brief is faithful to the concept, free of conflicting style cues, and visually specific; reject with exact ambiguities if cluttered.',
-      evaluators: 1,
-      retry: {
-        targetStepId: 'brief',
-        maxRetries: 1,
-        onExhausted: 'Proceed with the clearest brief and note any remaining trade-off.',
-      },
-      inputs: ['$input:concept', 'brief'],
-      outputLabel: 'Checked brief',
+      id: 'novelty-1',
+      name: 'Novelty list, iteration 1',
+      inputs: ['$input:concept', 'seed', 'expand-1'],
+      outputLabel: 'Novelty list 1',
+      kind: 'single',
+      task: '**Coordinator:** give the novelty agent the concept, the list so far (in this iteration, the 5 options from Step 1) and the 15 new options of this iteration with their labels. **Novelty agent:** you keep the novelty list for a search for pictures of the concept. Go through the 15 new options in order and add an option only if it is very new: its central idea, meaning what the picture is of and what makes it different, is one that nothing on the list has, including the options you have just added. A change of style, palette, framing, setting or detail to an idea already on the list is not very new, and neither is the same idea in other words. When in doubt, leave it out. Judge only whether an idea is new, not whether it is good. Return the whole updated list, each entry with its label and its full text unchanged, then one line for each option you left out, naming the entry it was too close to.',
+      outputMode: 'single',
+    },
+    {
+      id: 'expand-2',
+      name: 'Counterfactuals, iteration 2',
+      inputs: ['$input:concept', 'expand-1'],
+      outputLabel: 'New options 2',
+      capabilities: ['code-execution'],
+      kind: 'map',
+      task: '**Coordinator:** sample 3 options from the 15 new options of iteration 1 uniformly at random with code (for example Python’s `random.sample`), not by choosing and not by asking an agent. If you cannot run code, say so in the execution note. The 3 items are the 3 sampled options, one worker each. Give each worker the concept and its one option, and nothing else. When the workers have returned, label the 15 new options `2.1`–`2.15`, each with the label of the option it came from. **Worker:** write 5 counterfactual options from the option you were given. For each, name one thing that option takes for granted about the concept or the picture, suppose the opposite is true, and write the picture that follows. Overturn a different assumption each time. Put the overturned assumption on one line, then the new option as two to four sentences that someone who has read only the concept would understand, saying what the picture shows, the moment, the viewpoint and the look, concrete enough to render as written and to check an image against.',
+      maxItems: 3,
+      listInput: 'expand-1',
+    },
+    {
+      id: 'novelty-2',
+      name: 'Novelty list, iteration 2',
+      inputs: ['$input:concept', 'novelty-1', 'expand-2'],
+      outputLabel: 'Novelty list 2',
+      kind: 'single',
+      task: '**Coordinator:** give the novelty agent the concept, the list so far (the novelty list from iteration 1) and the 15 new options of this iteration with their labels. **Novelty agent:** you keep the novelty list for a search for pictures of the concept. Go through the 15 new options in order and add an option only if it is very new: its central idea, meaning what the picture is of and what makes it different, is one that nothing on the list has, including the options you have just added. A change of style, palette, framing, setting or detail to an idea already on the list is not very new, and neither is the same idea in other words. When in doubt, leave it out. Judge only whether an idea is new, not whether it is good. Return the whole updated list, each entry with its label and its full text unchanged, then one line for each option you left out, naming the entry it was too close to.',
+      outputMode: 'single',
+    },
+    {
+      id: 'expand-3',
+      name: 'Counterfactuals, iteration 3',
+      inputs: ['$input:concept', 'expand-2'],
+      outputLabel: 'New options 3',
+      capabilities: ['code-execution'],
+      kind: 'map',
+      task: '**Coordinator:** sample 3 options from the 15 new options of iteration 2 uniformly at random with code (for example Python’s `random.sample`), not by choosing and not by asking an agent. If you cannot run code, say so in the execution note. The 3 items are the 3 sampled options, one worker each. Give each worker the concept and its one option, and nothing else. When the workers have returned, label the 15 new options `3.1`–`3.15`, each with the label of the option it came from. **Worker:** write 5 counterfactual options from the option you were given. For each, name one thing that option takes for granted about the concept or the picture, suppose the opposite is true, and write the picture that follows. Overturn a different assumption each time. Put the overturned assumption on one line, then the new option as two to four sentences that someone who has read only the concept would understand, saying what the picture shows, the moment, the viewpoint and the look, concrete enough to render as written and to check an image against.',
+      maxItems: 3,
+      listInput: 'expand-2',
+    },
+    {
+      id: 'novelty-3',
+      name: 'Novelty list, iteration 3',
+      inputs: ['$input:concept', 'novelty-2', 'expand-3'],
+      outputLabel: 'Final novelty list',
+      kind: 'single',
+      task: '**Coordinator:** give the novelty agent the concept, the list so far (the novelty list from iteration 2) and the 15 new options of this iteration with their labels. **Novelty agent:** you keep the novelty list for a search for pictures of the concept. Go through the 15 new options in order and add an option only if it is very new: its central idea, meaning what the picture is of and what makes it different, is one that nothing on the list has, including the options you have just added. A change of style, palette, framing, setting or detail to an idea already on the list is not very new, and neither is the same idea in other words. When in doubt, leave it out. Judge only whether an idea is new, not whether it is good. Return the whole updated list, each entry with its label and its full text unchanged, then one line for each option you left out, naming the entry it was too close to.',
+      outputMode: 'single',
     },
     {
       id: 'render',
-      kind: 'single',
-      name: 'Generate image',
-      outputMode: 'single',
-      task: 'Generate the final image directly from the checked image brief using your image generation tool. Present the rendered image along with a 2-sentence summary of the chosen visual direction.',
-      capabilities: ['image-generation'],
-      executionContext: 'main-session',
-      inputs: ['brief-check'],
+      name: 'Sample 3, render and pick one at random',
+      inputs: ['novelty-3'],
       outputLabel: 'Final image',
+      capabilities: ['image-generation', 'code-execution'],
+      executionContext: 'main-session',
+      kind: 'single',
+      task: 'Sample 3 ideas from the final novelty list uniformly at random with code (for example Python’s `random.sample`), not by choosing and not by asking an agent. If you cannot run code, say so in the execution note. Generate one image for each sampled idea with your image generation tool, using the idea’s own words as the prompt and adding nothing. Show each image with its idea’s label and text. Generate each once: do not regenerate, retouch or re-prompt. Then pick one of the 3 images uniformly at random with code (for example `random.choice`), not by judging them: it is the final image. Show it again with its idea, and show the final novelty list with the 3 sampled ideas marked.',
+      outputMode: 'single',
     },
   ],
-  exampleRun: {
-    revision: '94a7ff74f4d3',
-    model: 'ChatGPT GPT-6.2 Astra Extra High',
-    mode: '5 fresh subagents + main session (ChatGPT Work)',
-    stats: '~2m 42s · 5 subagents + image · ACCEPT pass 1',
-    output:
-      '[Generated image "The Evening Watch" rendered inline in ChatGPT Work]\n\n' +
-      'The Evening Watch\n\n' +
-      'An open lighthouse window frames the bear keeper just as the wick catches, close enough to see the crooked stitches in its moss-green cuff. Watercolor washes carry the slate-blue sea into lilac dusk, while touches of amber gouache catch on the worn brass wheel and the keeper’s nose.',
-    note: 'Genuine recorded run (n = 1, 2026-12-01) in ChatGPT Work. 3 parallel pitch subagents, 1 selector subagent, and 1 outside check subagent (ACCEPT on pass 1), then main-session image render.',
-  },
+  exampleRun: imageExample,
 });
 
 const essayProver: AgentSystem = autoLayout({
@@ -330,36 +294,7 @@ const essayProver: AgentSystem = autoLayout({
       outputLabel: 'Verified proof',
     },
   ],
-  exampleRun: {
-    revision: 'b0cfd6663661',
-    model: 'Claude Fable 5.2 High',
-    mode: '13 fresh subagents (claude.ai Auto)',
-    stats: '~13m 20s · 13 subagents · ACCEPT pass 1',
-    output:
-      'Verdict: ACCEPT on the first pass, so no retry was needed. The only solutions are f(x) = x and f(x) = −x.\n\n' +
-      '### Verified proof\n\n' +
-      'Write P(x, y) for the statement f(x + f(y)) = f(x) + y, and let b = f(0), k = f(1).\n\n' +
-      'Necessity. Assume P(x, y) holds for all integers x, y.\n' +
-      '1. Identity for f∘f. P(0, y) gives f(f(y)) = b + y for all y.\n' +
-      '2. Injectivity. If f(u) = f(v), then f(f(u)) = f(f(v)), so b + u = b + v and u = v. This does not use b = 0, so the next step is not circular.\n' +
-      '3. f(0) = 0. P(0, 0) gives f(f(0)) = f(0). By injectivity, f(0) = 0, so b = 0.\n' +
-      '4. Involution. Step 1 becomes f(f(y)) = y for all y.\n' +
-      '5. Additivity. P(x, f(y)) gives f(x + f(f(y))) = f(x) + f(y), which is f(x + y) = f(x) + f(y) for all integers x, y. No surjectivity is needed, because y itself ranges over all of Z.\n' +
-      '6. Linearity, f(n) = kn for every integer n:\n' +
-      '   - n = 0: f(0) = 0.\n' +
-      '   - n > 0: by induction, f(n + 1) = f(n) + f(1) = kn + k.\n' +
-      '   - n < 0: f(n) + f(−n) = f(0) = 0, so f(n) = −f(−n) = kn.\n' +
-      '7. k = ±1. Step 4 at y = 1 gives f(k) = 1, and step 6 at n = k gives f(k) = k². So k² = 1, and since Z has no zero divisors, k = 1 or k = −1.\n\n' +
-      'Sufficiency.\n' +
-      '- f(x) = x: both sides equal x + y.\n' +
-      '- f(x) = −x: the left side is f(x − y) = −x + y, and the right side is −x + y.\n\n' +
-      'The two functions differ at x = 1, so there are exactly two solutions. ∎\n\n' +
-      '### Verification summary\n' +
-      '- Explore: all three explorers independently proposed the same two functions and tested f(0) = 0 and additivity.\n' +
-      '- Prove: all four members ended both rounds with no objection to the answer or any step.\n' +
-      '- Judge: re-derived every step by hand (including induction in both directions and the converse check) and found no gaps, while noting minor commentary errata (the Z vs. Z/nZ separation is step 7, not step 6).',
-    note: 'Genuine recorded run (n = 1, 2026-12-01) of this simplified teaching starter (3 explorers + 4×2 team rounds + synthesizer + judge). Published ArXivMath results (35% → 78%) used the full archive + per-candidate team research system.',
-  },
+  exampleRun: proverExample,
 });
 
 const reviewADraft: AgentSystem = autoLayout({
@@ -422,35 +357,7 @@ const reviewADraft: AgentSystem = autoLayout({
       outputLabel: 'Verified review',
     },
   ],
-  exampleRun: {
-    revision: 'bddb7579452c',
-    model: 'Claude Fable 5.2 High',
-    mode: 'Subagents + counterfactual retry (claude.ai Auto)',
-    stats: '~14m · REJECT pass 1 → ACCEPT pass 2',
-    output:
-      'Verdict: ACCEPT on the second pass. The first verification rejected the review with six objections; the review below is the revised version, which a fresh second verifier accepted.\n\n' +
-      '### Blocking issues\n' +
-      '1. **Gift-card hold is shorter than the draft’s own scoring bound, with no revocation path stated (R1, R2, R3):** Promises “run fraud scoring asynchronously within 30 seconds” while “holding email delivery for 5 seconds while fraud runs”. Does not specify whether the hold releases on a timer or verdict, whether codes can be deactivated after delivery, or whether codes appear on the confirmation page/account.\n' +
-      '2. **150ms p99 target is unsupported, and the retained retry loop exceeds it alone (R1, R2, R3):** No baseline end-to-end p99 or component breakdown; percentiles do not subtract; “3x automatic retry loop (with 60ms timeout per attempt)” hits 180ms (or 240ms if 3 retries after first attempt) before backoff or processor latency.\n' +
-      '3. **Physical-goods safety relies on an undefined deadline, cutoff, and failure path (R1, R2, R3):** “within 30 seconds” has no SLA/percentile definition; no scorer-down or backlog behavior (hold vs. release vs. cancel); “before fulfillment” omits the first irreversible step (warehouse release, label purchase, same-day/pickup orders).\n' +
-      '4. **Retry safety and 99.99% availability claim are unsupported (R1, R2, R3):** No idempotency specification for timed-out charges; 99.99% under 3 independent attempts requires ≤4.64% per-attempt failure, which collapses under correlated slowdowns while ~3× multiplying processor load; draft omits whether fraud currently runs before or after the processor call.\n' +
-      '5. **Cost side of the trade is missing (R2, R3, R1):** No fraud/flag/false-positive rates, refund-failure or chargeback handling, authorize-vs-capture distinction, or card-testing exposure.\n\n' +
-      '### Concrete recommendations\n' +
-      '1. Add an end-to-end p50/p99/p99.9 latency budget by component and state the exact order of fraud check vs. processor call.\n' +
-      '2. Reconcile 150ms, 60ms × attempts, 5s, and 30s in one table; specify retry count, backoff, and idempotency keys.\n' +
-      '3. Gate digital gift-card release on the fraud verdict (not a 5s timer) across all delivery channels, and document whether issued codes can be revoked.\n' +
-      '4. Define an explicit pending-fraud order state checked before the first irreversible fulfillment step, plus late-scoring/outage behavior.\n' +
-      '5. Evaluate authorize-now / capture-after-verdict (void vs. refund) and compare simpler alternatives (hard deadline fallback, parallel check, pre-submit scoring, fast sync rules + async heavy model, or fixing fraud tail latency).\n\n' +
-      '### Open tensions\n' +
-      '- **Is removing sync fraud necessary?** R1 argues 220ms > 150ms shows necessity; R3 argues 90ms median means a tail deadline suffices; R2 notes post-change p99 cannot be computed without the full latency distribution.\n' +
-      '- **Repair this design or switch approach?** R1/R2 ask for definitions, data, and failure paths; R3 argues optimistic approval exposes 100% of orders to post-approval reversal.\n' +
-      '- **Retry loop vs. hedged request:** R3 favors an overall deadline + hedged request, but synthesis flags that concurrent payment calls recreate the duplicate-authorization risk (or collapse under shared idempotency keys) and still amplify load during slowdowns.\n' +
-      '- **Fail closed vs. fail open on scorer outage:** R2/R3 lean fail-closed against attacker-induced backlogs, but no reviewer quantified the customer delay cost.\n\n' +
-      '### Verification summary\n' +
-      '- Exact substring check matched all 33 quoted passages (25 distinct) against the draft; arithmetic and 400k-request Monte Carlo simulations reproduced every quantitative claim.\n' +
-      '- Pass 1 (`REJECT`) caught 6 flaws in the first synthesis (unconditional assumptions about fraud-check ordering and gift-card irrecoverability, unsupported tail-cause inference, a false “only alternative” claim, and unflagged weaknesses in parallel execution and hedging); all 6 were fixed and verified by a fresh Pass 2 evaluator (`ACCEPT`).',
-    note: 'Genuine recorded run (n = 1, 2026-12-01, condensed for readability). Counterfactual check triggered a live retry (REJECT pass 1 → ACCEPT pass 2).',
-  },
+  exampleRun: reviewExample,
 });
 
 /** The workflow bare /studio/ opens, and the fallback for unknown IDs or deleted drafts. */

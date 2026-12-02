@@ -3,6 +3,7 @@ import {
   DEFAULT_WORKFLOW_ID,
   DEFAULT_WORKFLOW_NAME,
   hasExampleRun,
+  matchedComparison,
   isShareHash,
   sameExampleRun,
   slugifyId,
@@ -44,6 +45,7 @@ import { Flow, STEP_DRAG_TYPE } from './Flow.tsx';
 import { Palette } from './Palette.tsx';
 import { Inspector } from './Inspector.tsx';
 import { RunDialog, type HostedWorkflowSource } from './RunDialog.tsx';
+import { ComparisonDialog } from './ComparisonDialog.tsx';
 import { ExampleDialog } from './ExampleDialog.tsx';
 import { TitleMenu, type LoadedCatalog, type MenuTools } from './TitleMenu.tsx';
 import { loadAlsoCheck, loadPlatform, saveAlsoCheck, savePlatform } from './prefs.ts';
@@ -220,7 +222,8 @@ export function App() {
   const [shareOpen, setShareOpen] = useState(false);
   const [openRepoOpen, setOpenRepoOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(opensRunDialog);
-  const [exampleOpen, setExampleOpen] = useState(false);
+  const [exampleView, setExampleView] = useState<'example' | 'comparison' | null>(null);
+  const comparison = matchedComparison(system.exampleRun);
   const [notice, setNotice] = useState('');
   // Set when the address named a workflow that could not be opened. Nothing else is shown in
   // its place, so a visitor is never handed a different workflow without being told.
@@ -241,7 +244,7 @@ export function App() {
     setRenameDraft(null);
     setSidePanel('');
     setInputsReturnStepId('');
-    setExampleOpen(false);
+    setExampleView(null);
     setLoadError(undefined);
     setHeld(undefined);
     setPlacement(undefined);
@@ -1323,7 +1326,8 @@ export function App() {
                 onSelectInputs={() => openInputsPanel()}
                 onSelectOutput={openOutputPanel}
                 onShowDetails={openDetailsPanel}
-                onShowExample={() => setExampleOpen(true)}
+                onShowExample={() => setExampleView('example')}
+                onCompare={comparison ? () => setExampleView('comparison') : undefined}
                 onPrepend={prependItemToFlow}
                 onInsert={insertItemBetweenSteps}
                 onInsertAfter={insertItemAfterStep}
@@ -1394,7 +1398,7 @@ export function App() {
             onSelectInputs={() => openInputsPanel(selectedId)}
             onSelectOutput={openOutputPanel}
             onShowDetails={openDetailsPanel}
-            onShowExample={() => setExampleOpen(true)}
+            onShowExample={() => setExampleView('example')}
             onClose={closePanel}
           />
         )}
@@ -1414,8 +1418,16 @@ export function App() {
           sourceLabel={source?.label}
           onShowExample={() => {
             setRunOpen(false);
-            setExampleOpen(true);
+            setExampleView('example');
           }}
+          onCompare={
+            comparison
+              ? () => {
+                  setRunOpen(false);
+                  setExampleView('comparison');
+                }
+              : undefined
+          }
           onSwitchStarter={(starterId) => {
             const next = findStarter(starterId);
             if (!next) return;
@@ -1429,22 +1441,32 @@ export function App() {
         />
       )}
 
-      {exampleOpen && hasExampleRun(system) && (
+      {exampleView === 'example' && hasExampleRun(system) && (
         <ExampleDialog
           system={system}
           onEdit={() => {
-            setExampleOpen(false);
+            setExampleView(null);
             openOutputPanel();
           }}
           onRun={
             system.steps.length > 0
               ? () => {
-                  setExampleOpen(false);
+                  setExampleView(null);
                   setRunOpen(true);
                 }
               : undefined
           }
-          onClose={() => setExampleOpen(false)}
+          onClose={() => setExampleView(null)}
+        />
+      )}
+
+      {exampleView === 'comparison' && comparison && (
+        <ComparisonDialog
+          workflowOutput={comparison.workflowOutput}
+          workflowModel={comparison.model}
+          workflowImage={comparison.workflowImage}
+          singlePrompt={comparison.direct}
+          onClose={() => setExampleView(null)}
         />
       )}
 

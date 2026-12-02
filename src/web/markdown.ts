@@ -11,11 +11,15 @@ export interface MarkdownListItem {
 
 export interface MarkdownListBlock {
   kind: 'ul' | 'ol';
+  start?: number;
   items: MarkdownListItem[];
 }
 
+type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+const headingPattern = /^(#{1,6})\s+(.*)$/;
+
 export type MarkdownBlock =
-  | { kind: 'heading'; level: 1 | 2 | 3 | 4; text: string }
+  | { kind: 'heading'; level: HeadingLevel; text: string }
   | { kind: 'paragraph'; text: string }
   | MarkdownListBlock
   | { kind: 'table'; headers: string[]; rows: string[][] }
@@ -101,11 +105,13 @@ function isTableSeparator(line: string): boolean {
   return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
 }
 
-function matchListLine(line: string): { indent: number; kind: 'ul' | 'ol'; text: string } | null {
-  const ul = /^(\s*)[-*]\s+(.*)$/.exec(line);
+function matchListLine(
+  line: string,
+): { indent: number; kind: 'ul' | 'ol'; start?: number; text: string } | null {
+  const ul = /^(\s*)[-*+]\s+(.*)$/.exec(line);
   if (ul) return { indent: ul[1].length, kind: 'ul', text: ul[2] };
-  const ol = /^(\s*)\d+\.\s+(.*)$/.exec(line);
-  if (ol) return { indent: ol[1].length, kind: 'ol', text: ol[2] };
+  const ol = /^(\s*)(\d{1,9})[.)]\s+(.*)$/.exec(line);
+  if (ol) return { indent: ol[1].length, kind: 'ol', start: Number(ol[2]), text: ol[3] };
   return null;
 }
 
@@ -114,13 +120,26 @@ function parseListBlock(
   startIndex: number,
   baseIndent: number,
   listKind: 'ul' | 'ol',
+  start?: number,
 ): { block: MarkdownListBlock; nextIndex: number } {
   const items: MarkdownListItem[] = [];
   let i = startIndex;
 
   while (i < lines.length) {
     const raw = lines[i];
-    if (!raw.trim()) break;
+    if (!raw.trim()) {
+      let nextIndex = i + 1;
+      while (nextIndex < lines.length && !lines[nextIndex].trim()) nextIndex++;
+      const next = nextIndex < lines.length && matchListLine(lines[nextIndex]);
+      if (
+        !next ||
+        next.indent < baseIndent ||
+        (next.indent === baseIndent && next.kind !== listKind)
+      )
+        break;
+      i = nextIndex;
+      continue;
+    }
     const matched = matchListLine(raw);
     if (!matched) {
       if (items.length > 0 && /^\s{2,}/.test(raw)) {
@@ -135,7 +154,7 @@ function parseListBlock(
 
     if (matched.indent > baseIndent) {
       if (items.length === 0) break;
-      const nested = parseListBlock(lines, i, matched.indent, matched.kind);
+      const nested = parseListBlock(lines, i, matched.indent, matched.kind, matched.start);
       const last = items[items.length - 1];
       last.children = [...(last.children ?? []), nested.block];
       i = nested.nextIndex;
@@ -147,7 +166,10 @@ function parseListBlock(
     i++;
   }
 
-  return { block: { kind: listKind, items }, nextIndex: i };
+  return {
+    block: { kind: listKind, ...(start !== undefined && start !== 1 && { start }), items },
+    nextIndex: i,
+  };
 }
 
 /**
@@ -180,11 +202,11 @@ export function parseSafeMarkdown(markdown: string): MarkdownBlock[] {
       continue;
     }
 
-    const heading = /^(#{1,4})\s+(.*)$/.exec(trimmed);
+    const heading = headingPattern.exec(trimmed);
     if (heading) {
       blocks.push({
         kind: 'heading',
-        level: heading[1].length as 1 | 2 | 3 | 4,
+        level: heading[1].length as HeadingLevel,
         text: heading[2].trim(),
       });
       i++;
@@ -215,7 +237,7 @@ export function parseSafeMarkdown(markdown: string): MarkdownBlock[] {
 
     const listStart = matchListLine(line);
     if (listStart) {
-      const parsed = parseListBlock(lines, i, listStart.indent, listStart.kind);
+      const parsed = parseListBlock(lines, i, listStart.indent, listStart.kind, listStart.start);
       blocks.push(parsed.block);
       i = parsed.nextIndex;
       continue;
@@ -229,7 +251,7 @@ export function parseSafeMarkdown(markdown: string): MarkdownBlock[] {
       if (
         !nextTrimmed ||
         nextTrimmed.startsWith('```') ||
-        /^#{1,4}\s+/.test(nextTrimmed) ||
+        headingPattern.test(nextTrimmed) ||
         nextTrimmed.startsWith('>') ||
         matchListLine(next) !== null ||
         (nextTrimmed.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1]))

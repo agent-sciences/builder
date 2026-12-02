@@ -118,6 +118,13 @@ export function ExampleDialog({
                 <span>{system.outputName}</span>
                 {outStep && <span className="muted"> · from {outStep.name}</span>}
               </div>
+              {ex?.image && (
+                <img
+                  className="example-image"
+                  src={`data:image/webp;base64,${ex.image.webp}`}
+                  alt={ex.image.alt}
+                />
+              )}
               <SafeMarkdown text={finalOutput} />
             </div>
           </section>

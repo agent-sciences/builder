@@ -10,6 +10,7 @@ import {
 import { analyzeGraph, removeWorkflowInput, setWorkflowInputShared } from '../core/graph.ts';
 import type { Diagnostic } from '../core/diagnostics.ts';
 import { CloseIcon } from './icons.tsx';
+import { SinglePromptEditor } from './SinglePromptEditor.tsx';
 
 function diagnosticBannerClass(severity: Diagnostic['severity']): string {
   if (severity === 'error') return 'finding-banner sev-hard';
@@ -315,7 +316,7 @@ export function OutputPanel({
             value={system.exampleRun?.output ?? ''}
             onChange={(e) =>
               updateExampleRun(
-                (prev) => ({ ...prev, output: e.target.value }),
+                (prev) => ({ ...prev, output: e.target.value, image: undefined }),
                 'workflow:exampleOutput',
                 true,
               )
@@ -339,6 +340,40 @@ export function OutputPanel({
           Saved with this workflow and included in “See example output” and{' '}
           <code>example-run.md</code> on GitHub.
         </p>
+        {system.exampleRun?.output && (
+          <label className="field">
+            <span>Workflow model</span>
+            <input
+              value={system.exampleRun.model ?? ''}
+              maxLength={120}
+              onChange={(e) =>
+                updateExampleRun(
+                  (prev) => ({ ...prev, model: e.target.value }),
+                  'workflow:exampleModel',
+                )
+              }
+            />
+          </label>
+        )}
+        <SinglePromptEditor
+          example={system.exampleRun?.singlePrompt}
+          workflowModel={system.exampleRun?.model}
+          onSave={(singlePrompt) =>
+            updateExampleRun((prev) => ({
+              ...prev,
+              // Pin the input used by the two answers even if the workflow's sample changes.
+              ...(singlePrompt && {
+                inputs: Object.fromEntries(
+                  system.inputs.map((input) => [
+                    input.id,
+                    prev.inputs?.[input.id] ?? input.sample ?? '',
+                  ]),
+                ),
+              }),
+              singlePrompt,
+            }))
+          }
+        />
       </div>
     </aside>
   );

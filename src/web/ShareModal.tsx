@@ -202,12 +202,14 @@ export function ShareModal({
 
   const downloadPackage = () => {
     if (!bundle) return;
-    const files: Record<string, string> = {
+    const files: Record<string, string | Uint8Array> = {
       [`${folderPrefix}README.md`]: bundle.readme,
       [`${folderPrefix}diagram.svg`]: bundle.svg,
       [`${folderPrefix}system.json`]: bundle.json,
     };
     if (bundle.exampleRunMd) files[`${folderPrefix}example-run.md`] = bundle.exampleRunMd;
+    for (const [name, bytes] of Object.entries(bundle.exampleImages))
+      files[folderPrefix + name] = bytes;
     if (updatedIndex) files['index.json'] = JSON.stringify(updatedIndex, null, 2) + '\n';
     downloadBytes(zipName, buildBundleZip(files));
     setStatus(`Downloaded ${zipName}.`);
@@ -223,7 +225,7 @@ export function ShareModal({
     });
     const wf = multi.workflows[system.id];
     const name = `${system.id}-new-collection.zip`;
-    const files: Record<string, string> = {
+    const files: Record<string, string | Uint8Array> = {
       'README.md': multi.rootReadme,
       'index.json': multi.indexJson,
       [`${system.id}/README.md`]: wf.readme,
@@ -231,6 +233,8 @@ export function ShareModal({
       [`${system.id}/system.json`]: wf.json,
     };
     if (wf.exampleRunMd) files[`${system.id}/example-run.md`] = wf.exampleRunMd;
+    for (const [name, bytes] of Object.entries(wf.exampleImages))
+      files[`${system.id}/${name}`] = bytes;
     downloadBytes(name, buildBundleZip(files));
     setStatus(`Downloaded ${name}.`);
   };
@@ -245,6 +249,8 @@ export function ShareModal({
         </>
       )}
     </>
+  ) : bundle && Object.keys(bundle.exampleImages).length ? (
+    <>drag all the files from the extracted package, including the example images</>
   ) : bundle?.exampleRunMd ? (
     <>
       drag <code>README.md</code>, <code>diagram.svg</code>, <code>system.json</code> and{' '}
@@ -525,6 +531,9 @@ export function ShareModal({
                   , and <code>{folderPrefix}example-run.md</code>
                 </>
               )}
+              {bundle &&
+                Object.keys(bundle.exampleImages).length > 0 &&
+                ', plus the example images'}
               {updatedIndex && (
                 <>
                   , plus the updated <code>index.json</code>

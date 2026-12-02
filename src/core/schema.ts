@@ -201,11 +201,40 @@ export const stepSchema = z.discriminatedUnion('kind', [
 ]);
 export type WorkflowStep = z.infer<typeof stepSchema>;
 
+const exampleImageSchema = z
+  .object({
+    alt: z.string().min(1).max(400),
+    webp: z
+      .string()
+      .min(16)
+      .max(400_000)
+      .refine((data) => {
+        if (data.length % 4 !== 0 || !/^UklGR[A-Za-z0-9+/]+={0,2}$/.test(data)) return false;
+        const header = atob(data.slice(0, 16));
+        return header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP';
+      }, 'Expected a base64-encoded WebP image.'),
+  })
+  .strict();
+export type ExampleImage = z.infer<typeof exampleImageSchema>;
+
+const singlePromptSchema = z
+  .object({
+    output: textSchema,
+    image: exampleImageSchema.optional(),
+    prompt: textSchema.optional(),
+    model: z.string().max(120).optional(),
+    excerpt: z.boolean().optional(),
+  })
+  .strict();
+export type SinglePromptExample = z.infer<typeof singlePromptSchema>;
+
 export const exampleRunSchema = z
   .object({
     inputs: z.record(idSchema, textSchema).optional(),
     stepOutputs: z.record(idSchema, textSchema).optional(),
     output: textSchema.optional(),
+    image: exampleImageSchema.optional(),
+    singlePrompt: singlePromptSchema.optional(),
     note: z.string().max(400).optional(),
     revision: z.string().max(80).optional(),
     model: z.string().max(120).optional(),
@@ -214,6 +243,24 @@ export const exampleRunSchema = z
   })
   .strict();
 export type ExampleRun = z.infer<typeof exampleRunSchema>;
+
+export function matchedComparison(example?: ExampleRun) {
+  const direct = example?.singlePrompt;
+  const model = example?.model?.trim();
+  if (
+    !example?.output?.trim() ||
+    !direct?.output.trim() ||
+    !model ||
+    model !== direct.model?.trim()
+  )
+    return undefined;
+  return {
+    model,
+    workflowOutput: example.output,
+    workflowImage: example.image,
+    direct,
+  };
+}
 
 export const systemSchema = z
   .object({
@@ -298,7 +345,8 @@ export function cleanExampleRun(example?: ExampleRun): ExampleRun | undefined {
   const hasSteps = Boolean(stepOutputs && Object.keys(stepOutputs).length > 0);
   const hasOutput = Boolean(example.output && example.output.length > 0);
   const hasNote = Boolean(example.note && example.note.length > 0);
-  if (!hasInputs && !hasSteps && !hasOutput && !hasNote) return undefined;
+  const singlePrompt = example.singlePrompt?.output.trim() ? example.singlePrompt : undefined;
+  if (!hasInputs && !hasSteps && !hasOutput && !hasNote && !singlePrompt) return undefined;
   const hasRevision = Boolean(example.revision && example.revision.length > 0);
   const hasModel = Boolean(example.model && example.model.length > 0);
   const hasMode = Boolean(example.mode && example.mode.length > 0);
@@ -307,6 +355,8 @@ export function cleanExampleRun(example?: ExampleRun): ExampleRun | undefined {
     ...(hasInputs ? { inputs } : {}),
     ...(hasSteps ? { stepOutputs } : {}),
     ...(hasOutput ? { output: example.output } : {}),
+    ...(hasOutput && example.image ? { image: example.image } : {}),
+    ...(singlePrompt ? { singlePrompt } : {}),
     ...(hasNote ? { note: example.note } : {}),
     ...(hasRevision ? { revision: example.revision } : {}),
     ...(hasModel ? { model: example.model } : {}),

@@ -123,6 +123,13 @@ export const ExampleIcon = (props: IconProps) => (
   </Icon>
 );
 
+export const CompareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="1.8" y="3" width="12.4" height="10" rx="1.5" />
+    <path d="M8 3v10" />
+  </Icon>
+);
+
 /** Compact branch glyph for the floating step action pill. */
 export const BranchIcon = (props: IconProps) => (
   <Icon {...props}>

@@ -764,14 +764,14 @@ test('phone: a step’s settings open as a sheet, the title menu holds what left
 }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto(`${baseUrl}/?system=create-an-image`);
-  await expect(page.locator('.flow-card')).toHaveCount(4);
+  await expect(page.locator('.flow-card')).toHaveCount(8);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
 
   // Selecting a step opens its settings over the whole screen; Close goes back to the flow
-  await page.locator('.flow-card-main', { hasText: 'Write image brief' }).click();
+  await page.locator('.flow-card-main', { hasText: 'Write 5 options' }).click();
   const sheet = page.getByRole('complementary', { name: 'Step settings' });
   const sheetBox = await sheet.boundingBox();
   expect(sheetBox.y).toBe(0);
@@ -795,7 +795,7 @@ test('phone: a step’s settings open as a sheet, the title menu holds what left
   // since the chip that would say so is not on screen
   const alert = page.getByRole('button', { name: 'This workflow has a problem' });
   await expect(alert).toHaveCount(0);
-  await menu.getByRole('button', { name: 'Ready · ChatGPT (Paid)' }).click();
+  await menu.getByRole('button', { name: '1 warning · ChatGPT (Paid)' }).click();
   const checks = page.getByRole('dialog', { name: 'Platform checks' });
   await expect(checks).toBeVisible();
   await checks.getByLabel('Where will you run this?').selectOption('claude-paid');
@@ -827,7 +827,7 @@ test('phone: a step’s settings open as a sheet, the title menu holds what left
   await expect(checks).toContainText('may hit rate limits on ChatGPT (Paid)');
   await page.keyboard.press('Escape');
   // A workflow with nothing to say shows neither mark
-  await chooseFromMenu(page, 'Create an image');
+  await chooseFromMenu(page, 'Write a story');
   await expect(warning).toHaveCount(0);
   await expect(alert).toHaveCount(0);
   menu = await openMenu(page);
@@ -836,9 +836,9 @@ test('phone: a step’s settings open as a sheet, the title menu holds what left
   await menu.getByRole('button', { name: 'Rename', exact: true }).click();
   const title = page.getByLabel('Workflow name');
   await expect(title).toBeFocused();
-  await title.fill('Phone image');
+  await title.fill('Phone story');
   await title.press('Enter');
-  await expect(heading(page, 'Phone image')).toBeVisible();
+  await expect(heading(page, 'Phone story')).toBeVisible();
 
   // Switching workflows closes the menu after the choice
   await chooseFromMenu(page, 'Prepare meeting minutes');
@@ -1330,7 +1330,7 @@ test('one platform control: the chip states readiness, and its panel holds the c
 }) => {
   await page.goto(`${baseUrl}/?system=create-an-image`);
   const chip = page.locator('.checks-chip');
-  await expect(chip).toHaveText('Ready · ChatGPT (Paid)');
+  await expect(chip).toHaveText('1 warning · ChatGPT (Paid)');
   // It is the only platform control on the page
   await expect(page.getByLabel('Where will you run this?')).toHaveCount(0);
   await expect(page.locator('.studio-header select')).toHaveCount(0);
@@ -1346,27 +1346,27 @@ test('one platform control: the chip states readiness, and its panel holds the c
     'Claude Code',
     'Codex',
   ]);
-  await expect(panel).toContainText('No problems on ChatGPT (Paid).');
-  await expect(panel).toContainText('About 6–8 agent runs.');
+  await expect(panel).toContainText('may hit rate limits on ChatGPT (Paid)');
+  await expect(panel).toContainText('About 14 agent runs.');
 
   // Saying you are on Claude turns the chip into a blocker and marks the step in plain words
   await platform.selectOption('claude-paid');
   await expect(chip).toHaveText('Won’t run on Claude (Paid)');
-  await expect(page.locator('.flow-card', { hasText: 'Generate image' })).toContainText(
-    'Needs image generation, which Claude (Paid) can’t do',
-  );
+  await expect(
+    page.locator('.flow-card', { hasText: 'Sample 3, render and pick one at random' }),
+  ).toContainText('Needs image generation, which Claude (Paid) can’t do');
 
   // Each finding links to its step
   await expect(panel).toContainText('does not support image generation');
-  await panel.getByRole('button', { name: 'Generate image' }).click();
+  await panel.getByRole('button', { name: 'Sample 3, render and pick one at random' }).click();
   await expect(panel).toHaveCount(0);
-  await expect(page.getByLabel('Step name')).toHaveValue('Generate image');
+  await expect(page.getByLabel('Step name')).toHaveValue('Sample 3, render and pick one at random');
 
-  // Back on ChatGPT the workflow is ready. Other platforms can be checked too, with each
+  // Back on ChatGPT the workflow has its rate-limit warning. Other platforms can be checked too, with each
   // result beside its box. The chip keeps its own answer and names their problems beside it
   await openChecks(page);
   await platform.selectOption('chatgpt-paid');
-  await expect(chip).toHaveText('Ready · ChatGPT (Paid)');
+  await expect(chip).toHaveText('1 warning · ChatGPT (Paid)');
   await panel.getByRole('checkbox', { name: 'Claude (Paid)' }).check();
   await panel.getByRole('checkbox', { name: 'Codex' }).check();
   await expect(panel.locator('.also-check-row', { hasText: 'Claude (Paid)' })).toContainText(
@@ -1381,11 +1381,13 @@ test('one platform control: the chip states readiness, and its panel holds the c
   );
   const chipText = chip.locator('.checks-chip-text');
   const chipAlso = chip.locator('.checks-chip-also');
-  await expect(chipText).toHaveText('Ready · ChatGPT (Paid)');
+  await expect(chipText).toHaveText('1 warning · ChatGPT (Paid)');
   await expect(chipAlso).toHaveText('2 problems on 2 other platforms');
 
   // The step they concern says so on its card, under nothing of its own on ChatGPT
-  const imageCard = page.locator('.flow-card', { hasText: 'Generate image' });
+  const imageCard = page.locator('.flow-card', {
+    hasText: 'Sample 3, render and pick one at random',
+  });
   await expect(imageCard.locator('.flow-finding')).toHaveText(
     'Won’t run on Claude (Paid) or Codex',
   );
@@ -1411,7 +1413,8 @@ test('one platform control: the chip states readiness, and its panel holds the c
   const shareChecks = page.locator('.share-checks');
   await expect(shareChecks).toContainText('People you share this with may hit these');
   await expect(shareChecks).toContainText('Claude (Paid) does not support image generation');
-  await expect(shareChecks.locator('li')).toHaveCount(1);
+  await expect(shareChecks).toContainText('may hit rate limits on ChatGPT (Paid)');
+  await expect(shareChecks.locator('li')).toHaveCount(2);
   // …and leads back to the checks, where the box can be cleared
   await shareChecks.getByRole('button', { name: 'Show platform checks' }).click();
   await expect(shareChecks).toHaveCount(0);
@@ -2000,7 +2003,7 @@ test('palette: a step type can be dragged onto a between-step drop bar or onto t
 test('output node: the flow ends in the result, a step added at the end takes its connector, and it opens the output settings', async ({
   page,
 }) => {
-  await page.goto(`${baseUrl}/?system=create-an-image`);
+  await page.goto(`${baseUrl}/?system=write-a-story`);
   const node = page.locator('.flow-output');
   const wire = page.locator('.flow-wire-output');
   const cards = page.locator('.flow-card');
@@ -2018,7 +2021,7 @@ test('output node: the flow ends in the result, a step added at the end takes it
   const near = (a, b) => Math.abs(a - b) <= 3;
 
   // On desktop the result sits straight below the final step with no "+ Add step" box interrupting the wire
-  await expect(node).toHaveText('OutputFinal image and art direction notes');
+  await expect(node).toHaveText('OutputFinished story');
   await expect(page.getByRole('button', { name: '+ Add step' })).toBeHidden();
   const inputNode = await box(page.locator('.flow-input'));
   const first = await box(cards.first());
@@ -2045,7 +2048,7 @@ test('output node: the flow ends in the result, a step added at the end takes it
     .poll(async () => near((await wireEnds()).from[1], added.y + added.height))
     .toBe(true);
   await expect(page.locator('.canvas-status')).toContainText(
-    'Added Work alone after Generate image. It now produces the final output.',
+    'Added Work alone after Edit the story. It now produces the final output.',
   );
   await expect(node).toHaveClass(/flash/);
   await expect(node).toBeInViewport();
@@ -2062,13 +2065,13 @@ test('output node: the flow ends in the result, a step added at the end takes it
   await expect(node).toHaveClass(/selected/);
   await expect(panel.getByRole('heading')).toHaveText('What the workflow gives back');
   const name = panel.getByLabel('Final output name');
-  await expect(name).toHaveValue('Final image and art direction notes');
-  await name.fill('Poster');
-  await expect(node).toHaveText('OutputPoster');
+  await expect(name).toHaveValue('Finished story');
+  await name.fill('Manuscript');
+  await expect(node).toHaveText('OutputManuscript');
 
   // Choosing an earlier step as the result sends the connector round the steps after it,
   // down the right-hand side, and into the node from the right
-  await panel.getByLabel('Output step').selectOption({ label: '2. Write image brief' });
+  await panel.getByLabel('Output step').selectOption({ label: '2. Choose a premise' });
   await expect(cards.nth(1)).toContainText('Final output');
   const second = await box(cards.nth(1));
   out = await box(node);
@@ -3058,6 +3061,99 @@ test('example runs: view packaged examples from canvas and Run dialog, edit outp
     .getByLabel('Example final output (optional)')
     .fill('First custom output example.');
   await expect(page.getByRole('button', { name: 'See example output' })).toBeVisible();
+});
+
+test('separate example and comparison buttons open the walkthrough and a read-only split screen', async ({
+  page,
+}) => {
+  const label = 'Compare with simple prompting';
+  await page.goto(`${baseUrl}/?system=write-a-story`);
+  await page.getByRole('button', { name: 'See example output' }).click();
+  const example = page.getByRole('dialog', { name: /Example run/ });
+  await expect(example.getByRole('region', { name: 'Final output' })).toBeVisible();
+  await expect(example).not.toContainText('Windfalls');
+  await page.keyboard.press('Escape');
+
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const compare = page.getByRole('button', { name: label });
+    await expect(compare.locator('svg')).toHaveCount(1);
+    await compare.click();
+    const comparison = page.getByRole('dialog', { name: label });
+    const left = comparison.getByRole('region', { name: 'With the system', exact: true });
+    const right = comparison.getByRole('region', { name: 'Without the system', exact: true });
+    await expect(left.getByRole('heading', { name: 'Every Two Hours' })).toBeVisible();
+    await expect(right.getByRole('heading', { name: 'Windfalls' })).toBeVisible();
+    await expect(left.locator('.example-meta')).toHaveText('Claude Fable 5.2 High');
+    await expect(right.locator('.example-meta')).toHaveText('Claude Fable 5.2 High');
+    await expect(comparison.getByRole('button')).toHaveCount(1);
+    const l = await left.boundingBox();
+    const r = await right.boundingBox();
+    expect(r.y).toBe(l.y);
+    expect(r.x).toBeGreaterThanOrEqual(l.x + l.width - 1);
+    expect(r.x + r.width).toBeLessThanOrEqual(width);
+    await comparison.getByRole('button', { name: 'Close' }).click();
+  }
+
+  await page.goto(`${baseUrl}/?system=prepare-meeting-minutes`);
+  const compare = page.getByRole('button', { name: label });
+  await expect(compare).toBeEnabled();
+  await compare.click();
+  await expect(
+    page.getByRole('region', { name: 'With the system', exact: true }).getByRole('table'),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole('region', { name: 'Without the system', exact: true }).getByRole('table'),
+  ).toHaveCount(2);
+  // The two recordings use different Markdown ranks for this same section.
+  const decisions = page
+    .getByRole('dialog', { name: label })
+    .getByRole('heading', { name: 'Decisions', exact: true });
+  await expect(decisions).toHaveCount(2);
+  const [workflowStyle, directStyle] = await decisions.evaluateAll((headings) =>
+    headings.map((heading) => {
+      const text = getComputedStyle(heading);
+      const pane = getComputedStyle(heading.closest('section'));
+      return [
+        text.fontFamily,
+        text.fontSize,
+        text.fontWeight,
+        text.lineHeight,
+        text.margin,
+        text.color,
+        pane.backgroundColor,
+        pane.borderColor,
+        pane.padding,
+      ];
+    }),
+  );
+  expect(workflowStyle).toEqual(directStyle);
+  await page.keyboard.press('Escape');
+  await page.locator('.flow-output-main').click();
+  const panel = page.getByRole('complementary', { name: 'Workflow output' });
+  await panel.getByRole('button', { name: 'Edit single-prompt answer' }).click();
+  await panel.getByRole('button', { name: 'Remove answer' }).click();
+  await expect(compare).toBeDisabled();
+  await panel.getByRole('button', { name: 'Add single-prompt answer' }).click();
+  await panel.getByLabel('Single-prompt answer', { exact: true }).fill('Saturday was deferred.');
+  await panel.getByLabel('Single-prompt model').fill('Claude Fable 5.2 Extra');
+  await panel.getByRole('button', { name: 'Save answer' }).click();
+  await expect(compare).toBeDisabled();
+  await panel.getByLabel('Single-prompt model').fill('Claude Fable 5.2 High');
+  await panel.getByRole('button', { name: 'Save answer' }).click();
+  await page.reload();
+  await compare.click();
+  await expect(page.getByRole('region', { name: 'Without the system' })).toContainText(
+    'Saturday was deferred.',
+  );
+
+  await page.goto(`${baseUrl}/?system=create-an-image`);
+  await compare.click();
+  for (const name of ['With the system', 'Without the system']) {
+    const image = page.getByRole('region', { name, exact: true }).getByRole('img');
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+  }
 });
 
 test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Change step type, and restricted inputs', async ({

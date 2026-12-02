@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import {
   hasExampleRun,
+  matchedComparison,
   parseRepoIndexJson,
   repoIndexSchema,
   systemRevision,
@@ -33,6 +34,7 @@ export interface GitHubBundle {
   json: string;
   /** Separate example run document (kept outside README.md to avoid few-shot anchoring). */
   exampleRunMd?: string;
+  exampleImages: Record<string, Uint8Array>;
   revision: string;
   subdir: string;
   repoPlaceholderUsed: boolean;
@@ -218,11 +220,11 @@ export function formatExampleRunDocument(system: AgentSystem): string | undefine
   const lines: string[] = [
     `# Example run: ${system.name}`,
     '',
-    `> *${ex.note?.trim() || 'Sample run packaged with this workflow.'}*  `,
-    ...(metaParts.length ? [`> **Recorded run:** ${metaParts.join(' · ')}  `] : []),
+    `> *${ex.note?.trim() || 'Sample run packaged with this workflow.'}*\\`,
+    ...(metaParts.length ? [`> **Recorded run:** ${metaParts.join(' · ')}\\`] : []),
     ...(isStale
       ? [
-          `> *Note: Recorded from an earlier version of this workflow (\`${recordedRev!.slice(0, 12)}\`; current rev \`${currentRev.slice(0, 12)}\`).*  `,
+          `> *Note: Recorded from an earlier version of this workflow (\`${recordedRev!.slice(0, 12)}\`; current rev \`${currentRev.slice(0, 12)}\`).*\\`,
         ]
       : []),
     '> [← Back to workflow README](./README.md)',
@@ -241,7 +243,7 @@ export function formatExampleRunDocument(system: AgentSystem): string | undefine
     for (const entry of filledInputs) {
       lines.push(`**${entry.name}**`, '');
       for (const line of entry.value.split('\n')) {
-        lines.push(`> ${line}`);
+        lines.push(line ? `> ${line}` : '>');
       }
       lines.push('');
     }
@@ -270,7 +272,26 @@ export function formatExampleRunDocument(system: AgentSystem): string | undefine
   }
 
   if (ex.output?.trim()) {
-    lines.push(`## Final output — ${system.outputName}`, '', ex.output.trim(), '');
+    lines.push(`## Final output — ${system.outputName}`, '');
+    if (ex.image) lines.push('![Workflow image](./workflow-output.webp)', '');
+    lines.push(ex.output.trim(), '');
+  }
+
+  const comparison = matchedComparison(ex);
+  if (comparison) {
+    const direct = comparison.direct;
+    lines.push('## Single-prompt output', '');
+    if (direct.model) lines.push(`**Model:** ${direct.model}`, '');
+    if (direct.prompt)
+      lines.push(
+        '**Prompt**',
+        '',
+        ...direct.prompt.split('\n').map((line) => (line ? `> ${line}` : '>')),
+        '',
+      );
+    if (direct.excerpt) lines.push('*Recorded excerpt*', '');
+    if (direct.image) lines.push('![Single-prompt image](./single-prompt-output.webp)', '');
+    lines.push(direct.output.trim(), '');
   }
 
   return lines.join('\n');
@@ -360,6 +381,13 @@ export function buildGitHubBundle(
   const shortPrompt = compileShortPrompt(system, promptUrl);
   const specMarkdown = compileReadmeSpec(system);
   const exampleRunMd = formatExampleRunDocument(system);
+  const exampleImages: Record<string, Uint8Array> = {};
+  for (const [filename, image] of [
+    ['workflow-output.webp', system.exampleRun?.image],
+    ['single-prompt-output.webp', matchedComparison(system.exampleRun)?.direct.image],
+  ] as const) {
+    if (image) exampleImages[filename] = Uint8Array.from(atob(image.webp), (c) => c.charCodeAt(0));
+  }
 
   const platformTips: string[] = [];
   if (supportsChatGPT) {
@@ -423,6 +451,7 @@ export function buildGitHubBundle(
     svg: renderDarkModeSafeSvg(system),
     json: JSON.stringify(system, null, 2) + '\n',
     ...(exampleRunMd ? { exampleRunMd } : {}),
+    exampleImages,
     revision,
     subdir,
     repoPlaceholderUsed,
@@ -635,11 +664,11 @@ function crc32(bytes: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-export function buildBundleZip(files: Record<string, string>): Uint8Array {
+export function buildBundleZip(files: Record<string, string | Uint8Array>): Uint8Array {
   const encoder = new TextEncoder();
   const entries = Object.entries(files).map(([name, content]) => {
     const nameBytes = encoder.encode(name);
-    const dataBytes = encoder.encode(content);
+    const dataBytes = typeof content === 'string' ? encoder.encode(content) : content;
     return { nameBytes, dataBytes, crc: crc32(dataBytes) };
   });
 

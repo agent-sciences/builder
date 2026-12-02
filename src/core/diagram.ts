@@ -28,6 +28,13 @@ const esc = (value: string) =>
 const clip = (value: string, max: number) =>
   value.length > max ? value.slice(0, max - 1).trimEnd() + '…' : value;
 
+function stepNameLines(name: string): string[] {
+  if (name.length <= 22) return [name];
+  const space = name.lastIndexOf(' ', 22);
+  const split = space > 0 ? space : 22;
+  return [name.slice(0, split), clip(name.slice(split).trimStart(), 22)];
+}
+
 function stepTag(step: WorkflowStep): string {
   const comp = resolveComponent(step);
   if (comp.id === 'counterexample-check') return 'Counterexample';
@@ -193,6 +200,8 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
     const tagText = `${idx + 1}. ${stepTag(step)}`;
     const tagW = Math.min(isOut ? 148 : 186, Math.max(104, Math.round(tagText.length * 6.4 + 32)));
     const icon = miniIconSvg(stepIconKind(step), accent);
+    const names = stepNameLines(step.name);
+    const hasSecondLine = names.length > 1;
     return [
       `<g class="card" transform="translate(${p.x} ${p.y})">`,
       `  <rect class="card-bg" width="${CARD_W}" height="${CARD_H}" rx="10" ry="10"/>`,
@@ -203,15 +212,20 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
       isOut
         ? `  <text class="out-pill" x="${CARD_W - 12}" y="22" text-anchor="end">Output</text>`
         : '',
-      `  <text class="name" x="14" y="47">${esc(clip(step.name, 22))}</text>`,
-      `  <text class="meta" x="14" y="67">${esc(clip(formatMeta(step, 'svg'), 31))}</text>`,
+      ...names.map(
+        (line, i) =>
+          `  <text class="name" x="14" y="${hasSecondLine ? 43 + 16 * i : 47}">${esc(line)}</text>`,
+      ),
+      `  <text class="meta" x="14" y="${hasSecondLine ? 75 : 67}">${esc(clip(formatMeta(step, 'svg'), 31))}</text>`,
       `</g>`,
     ]
       .filter(Boolean)
       .join('\n');
   });
 
-  const inputsLine = system.inputs.map((i) => i.name).join(', ');
+  const inputsLine = clip(system.inputs.map((i) => i.name).join(', '), 48);
+  const subtitlePrefix = `Inputs: ${inputsLine}  →  Output: `;
+  const outputLimit = Math.max(16, Math.floor((width - 2 * PAD_X) / 6.5) - subtitlePrefix.length);
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(system.name)} workflow diagram">`,
@@ -241,7 +255,7 @@ export function renderDarkModeSafeSvg(system: AgentSystem): string {
     `  </style>`,
     `  <rect class="surface" x="1" y="1" width="${width - 2}" height="${height - 2}" rx="14" ry="14"/>`,
     `  <text class="title" x="${PAD_X}" y="31">${esc(system.name)}</text>`,
-    `  <text class="subtitle" x="${PAD_X}" y="48">Inputs: ${esc(clip(inputsLine, 48))}  →  Output: ${esc(clip(system.outputName, 36))}</text>`,
+    `  <text class="subtitle" x="${PAD_X}" y="48">${esc(subtitlePrefix + clip(system.outputName, outputLimit))}</text>`,
     ...edgesSvg.map((e) => `  ${e}`),
     ...nodesSvg,
     ...labelsSvg.map((l) => `  ${l}`),
