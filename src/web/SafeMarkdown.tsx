@@ -45,8 +45,16 @@ function renderList(block: MarkdownListBlock, keyPrefix: string, depth = 0): Rea
 }
 
 /**
- * Zero-dependency safe Markdown renderer for example runs. Renders strictly via React elements
- * with zero `dangerouslySetInnerHTML`.
+ * Inline Markdown (`code`, **bold**, *italic*) as phrasing content, for a line of text that sits
+ * inside a button or a clamped preview.
+ */
+export function InlineMarkdown({ text }: { text: string }) {
+  return <>{renderInline(parseInlineMarkdown(text), 'inline')}</>;
+}
+
+/**
+ * Zero-dependency safe Markdown renderer for example runs and step instructions. Renders
+ * strictly via React elements with zero `dangerouslySetInnerHTML`.
  */
 export function SafeMarkdown({ text, className }: { text: string; className?: string }) {
   const blocks = parseSafeMarkdown(text);

@@ -520,6 +520,24 @@ a {
   overflow: auto;
 }
 
+/* A step's compiled instructions in the inspector, read as Markdown. */
+.step-instructions {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  gap: 7px;
+  word-break: break-word;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  max-height: 300px;
+  overflow: auto;
+}
+.step-instructions .safe-md-h3 {
+  font-size: 0.92rem;
+}
+
 /* Dialogs use the native <dialog> element, which handles focus and the inert page behind. */
 dialog.modal {
   background: #fff;
@@ -743,6 +761,12 @@ dialog.modal-wide {
     0 1px 2px rgba(21, 46, 43, 0.045),
     0 4px 10px rgba(21, 46, 43, 0.03);
 }
+/* Holds a column open in a row that leaves it empty: sized as a card is, so columns line up. */
+.flow-slot-empty {
+  flex: 1 1 200px;
+  max-width: 480px;
+  min-width: 160px;
+}
 .flow-card:hover:not(.selected) {
   border-color: var(--role-border, #a5b8af);
   box-shadow:
@@ -872,6 +896,14 @@ dialog.modal-wide {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
+}
+.flow-task strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.flow-task code {
+  font-size: 0.9em;
+  padding: 0 3px;
 }
 .flow-chips {
   display: flex;
@@ -1026,6 +1058,9 @@ body[data-drag-step] .flow-card-actions,
   line-height: 1.22;
   border-radius: 8px;
   padding: 2px 7px;
+}
+.flow-label-drop {
+  transform: translate(-50%, -50%);
 }
 .flow-label-gutter.retry {
   background: rgba(251, 242, 230, 0.96);

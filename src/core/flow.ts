@@ -13,6 +13,8 @@ import {
   createComponentStep,
   findRailItem,
   isExploratoryRetryTarget,
+  resolveComponent,
+  stepPatternSummary,
   type ComponentId,
   type RailItemId,
 } from './components.ts';
@@ -21,10 +23,12 @@ export { duplicateStep, isCheckerOnlyInput, stepReceivesWinnerOnly, type StepEdi
 
 /**
  * - `next`: feeds the row directly below.
+ * - `drop`: feeds a row further down through a column the rows between leave empty, so it is
+ *   drawn straight down to its step.
  * - `skip`: feeds a row further down, so it is drawn in a side gutter.
  * - `retry`: an outside check sending work back up to an earlier step.
  */
-export type FlowEdgeKind = 'next' | 'skip' | 'retry';
+export type FlowEdgeKind = 'next' | 'drop' | 'skip' | 'retry';
 
 export interface FlowEdge {
   id: string;
@@ -32,7 +36,7 @@ export interface FlowEdge {
   from: string;
   to: string;
   label: string;
-  /** Gutter lane for `skip` and `retry` edges; always 0 for `next`. */
+  /** Gutter lane for `skip` and `retry` edges; always 0 for `next` and `drop`. */
   lane: number;
 }
 
@@ -49,6 +53,12 @@ export function retryEdgeLabel(target: WorkflowStep, maxRetries: number): string
 export interface FlowLayout {
   /** Step IDs, top row first. Steps in one row do not depend on each other. */
   rows: string[][];
+  /**
+   * The same rows as columns. A row whose steps continue a lane (see `laneSlots`) holds `null`
+   * for each column it leaves empty. Every other row equals its entry in `rows`, and is centred
+   * as a group.
+   */
+  slots: Array<Array<string | null>>;
   rowOf: Record<string, number>;
   /** 1-based step numbers, identical to the step numbers in the compiled prompt. */
   numberOf: Record<string, number>;
@@ -78,6 +88,82 @@ function assignLanes(edges: FlowEdge[], rowOf: Record<string, number>): number {
   return laneBottoms.length;
 }
 
+/** What a card's pattern pane shows. Two steps with the same key look like the same kind of step. */
+function patternKey(step: WorkflowStep): string {
+  const summary = stepPatternSummary(step);
+  return [resolveComponent(step).id, summary.actorCount, summary.config].join('|');
+}
+
+/**
+ * Keeps the rounds of a repeated workflow in columns. Where two or more rows in a row hold the
+ * same number of steps, a column in which each step reads the one above it, and all are the
+ * same kind of step, is a lane. A shorter row just above or below those rows, as the first and
+ * last rounds of an unrolled loop are, puts each of its steps in the lane it continues and
+ * leaves the other columns empty, instead of being centred. A row is left as it is unless every
+ * step in it continues exactly one lane.
+ */
+function laneSlots(
+  rows: string[][],
+  stepById: Map<string, WorkflowStep>,
+): Array<Array<string | null>> {
+  const slots: Array<Array<string | null>> = rows.map((row) => [...row]);
+  const keys = new Map<string, string>();
+  const keyOf = (id: string): string => {
+    let key = keys.get(id);
+    if (key === undefined) {
+      const step = stepById.get(id);
+      key = step ? patternKey(step) : id;
+      keys.set(id, key);
+    }
+    return key;
+  };
+  /** True when `lower` reads `upper` and the two are the same kind of step. */
+  const continues = (upper: string, lower: string): boolean =>
+    Boolean(stepById.get(lower)?.inputs.includes(upper)) && keyOf(upper) === keyOf(lower);
+
+  const padded = new Set<number>();
+  /** Walks away from a block of rows, one row at a time, while every step continues a lane. */
+  const extend = (start: number, dir: 1 | -1, width: number, lanes: Map<number, string>) => {
+    let ends = lanes;
+    for (let r = start; r >= 0 && r < rows.length && ends.size > 0; r += dir) {
+      const row = rows[r];
+      if (row.length >= width || padded.has(r)) return;
+      const placed = new Map<number, string>();
+      for (const id of row) {
+        const cols = [...ends]
+          .filter(([, end]) => (dir === 1 ? continues(end, id) : continues(id, end)))
+          .map(([col]) => col);
+        if (cols.length !== 1 || placed.has(cols[0])) return;
+        placed.set(cols[0], id);
+      }
+      slots[r] = Array.from({ length: width }, (_, col) => placed.get(col) ?? null);
+      padded.add(r);
+      ends = placed;
+    }
+  };
+
+  let top = 0;
+  while (top < rows.length) {
+    const width = rows[top].length;
+    let bottom = top;
+    while (bottom + 1 < rows.length && rows[bottom + 1].length === width) bottom++;
+    if (width >= 2 && bottom > top) {
+      const lanes: number[] = [];
+      for (let col = 0; col < width; col++) {
+        let chain = true;
+        for (let r = top + 1; r <= bottom && chain; r++) {
+          chain = continues(rows[r - 1][col], rows[r][col]);
+        }
+        if (chain) lanes.push(col);
+      }
+      extend(top - 1, -1, width, new Map(lanes.map((col) => [col, rows[top][col]])));
+      extend(bottom + 1, 1, width, new Map(lanes.map((col) => [col, rows[bottom][col]])));
+    }
+    top = bottom + 1;
+  }
+  return slots;
+}
+
 /**
  * Computes a top-to-bottom layout from `analyzeGraph(system)`. Each step sits one row below
  * the deepest step it reads from, so positions follow from the wiring and are never stored.
@@ -85,8 +171,19 @@ function assignLanes(edges: FlowEdge[], rowOf: Record<string, number>): number {
 export function flowLayout(system: AgentSystem): FlowLayout {
   const graph = analyzeGraph(system);
   const rows = graph.waves.map((wave) => wave.map((step) => step.id));
+  const slots = laneSlots(rows, graph.stepById);
   const rowOf = graph.rankOf;
   const numberOf = graph.numberOf;
+
+  /** True when every row between the two steps leaves the reading step's column empty. */
+  const dropsThrough = (from: string, to: string): boolean => {
+    const toRow = rowOf[to];
+    const col = slots[toRow].indexOf(to);
+    for (let r = rowOf[from] + 1; r < toRow; r++) {
+      if (slots[r].length !== slots[toRow].length || slots[r][col] !== null) return false;
+    }
+    return true;
+  };
 
   const edges: FlowEdge[] = [];
   const skipEdges: FlowEdge[] = [];
@@ -100,7 +197,7 @@ export function flowLayout(system: AgentSystem): FlowLayout {
       const span = rowOf[step.id] - rowOf[ref];
       const edge: FlowEdge = {
         id: `data:${ref}->${step.id}`,
-        kind: span === 1 ? 'next' : 'skip',
+        kind: span === 1 ? 'next' : dropsThrough(ref, step.id) ? 'drop' : 'skip',
         from: ref,
         to: step.id,
         label: upstream.outputLabel?.trim() ?? '',
@@ -128,6 +225,7 @@ export function flowLayout(system: AgentSystem): FlowLayout {
 
   return {
     rows,
+    slots,
     rowOf,
     numberOf,
     edges,

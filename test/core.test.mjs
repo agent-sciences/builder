@@ -136,7 +136,7 @@ import {
   resetWorkflowToBase,
   undoWorkflowReset,
 } from '../src/web/useWorkflowStore.ts';
-import { parseInlineMarkdown, parseSafeMarkdown } from '../src/web/markdown.ts';
+import { flattenMarkdown, parseInlineMarkdown, parseSafeMarkdown } from '../src/web/markdown.ts';
 import { main as cliMain } from '../src/cli.ts';
 
 const execFileAsync = promisify(execFile);
@@ -564,6 +564,121 @@ describe('schema, starters, and share fragments', () => {
       lanes.edges.find((e) => e.id === 'data:premises->edit')?.lane,
       lanes.edges.find((e) => e.id === 'data:select->edit')?.lane,
     );
+  });
+
+  it('keeps the rounds of a repeated workflow in columns', () => {
+    const single = (id, inputs, extra = {}) => ({
+      id,
+      kind: 'single',
+      name: id,
+      task: `Do ${id}.`,
+      inputs,
+      outputLabel: `${id} out`,
+      ...extra,
+    });
+    const each = (id, list) => ({
+      id,
+      kind: 'map',
+      name: id,
+      task: `Do ${id}.`,
+      inputs: [list],
+      listInput: list,
+      maxItems: 3,
+      outputLabel: `${id} out`,
+    });
+    // An unrolled loop: each round expands the round before it and adds to a kept list.
+    const rounds = {
+      ...newBlankSystem('Rounds'),
+      steps: [
+        single('seed', []),
+        each('expand-1', 'seed'),
+        single('keep-1', ['seed', 'expand-1']),
+        each('expand-2', 'expand-1'),
+        single('keep-2', ['keep-1', 'expand-2']),
+        each('expand-3', 'expand-2'),
+        single('keep-3', ['keep-2', 'expand-3']),
+        single('finish', ['keep-3'], { executionContext: 'main-session' }),
+      ],
+    };
+    assert.deepEqual(validateSystem(rounds), []);
+    const layout = flowLayout(rounds);
+    assert.deepEqual(layout.rows, [
+      ['seed'],
+      ['expand-1'],
+      ['keep-1', 'expand-2'],
+      ['keep-2', 'expand-3'],
+      ['keep-3'],
+      ['finish'],
+    ]);
+    // The first expansion and the last kept list take the columns they continue. The seed and
+    // the finish are not the same kind of step as either column, so they stay centred.
+    assert.deepEqual(layout.slots, [
+      ['seed'],
+      [null, 'expand-1'],
+      ['keep-1', 'expand-2'],
+      ['keep-2', 'expand-3'],
+      ['keep-3', null],
+      ['finish'],
+    ]);
+    // The seed reaches the first kept list down the column the row between leaves empty.
+    const seedToKeep = layout.edges.find((e) => e.id === 'data:seed->keep-1');
+    assert.deepEqual([seedToKeep?.kind, seedToKeep?.label], ['drop', 'seed out']);
+    assert.equal(layout.skipLanes, 0);
+
+    // A read that would have to pass through a card goes round in the gutter as before.
+    const longRead = structuredClone(rounds);
+    longRead.steps.find((s) => s.id === 'keep-2').inputs.push('seed');
+    const longLayout = flowLayout(longRead);
+    assert.equal(longLayout.edges.find((e) => e.id === 'data:seed->keep-2')?.kind, 'skip');
+    assert.equal(longLayout.skipLanes, 1);
+
+    // A last step of the same kind as the column it reads from goes on down that column.
+    const likeFinish = structuredClone(rounds);
+    delete likeFinish.steps.at(-1).executionContext;
+    assert.deepEqual(flowLayout(likeFinish).slots.at(-1), ['finish', null]);
+
+    // A step that could continue either column is centred under both, as a merge is.
+    const twoLanes = {
+      ...newBlankSystem('Two lanes'),
+      steps: [
+        single('a-1', []),
+        single('b-1', []),
+        single('a-2', ['a-1']),
+        single('b-2', ['b-1']),
+        single('merge', ['a-2', 'b-2']),
+      ],
+    };
+    assert.deepEqual(flowLayout(twoLanes).slots, [['a-1', 'b-1'], ['a-2', 'b-2'], ['merge']]);
+
+    // One wide row makes no column: a fan-out and its merge stay centred.
+    const fanOut = {
+      ...newBlankSystem('Fan out'),
+      steps: [
+        single('start', []),
+        single('left', ['start']),
+        single('right', ['start']),
+        single('join', ['left', 'right']),
+      ],
+    };
+    assert.deepEqual(flowLayout(fanOut).slots, [['start'], ['left', 'right'], ['join']]);
+
+    // Among the starters only the image workflow repeats rounds: its novelty lists go down the
+    // left and its counterfactual steps down the right. The others are laid out as before.
+    for (const starter of ALL_STARTERS) {
+      const starterLayout = flowLayout(starter);
+      if (starter.id === 'create-an-image') {
+        assert.deepEqual(starterLayout.slots, [
+          ['seed'],
+          [null, 'expand-1'],
+          ['novelty-1', 'expand-2'],
+          ['novelty-2', 'expand-3'],
+          ['novelty-3', null],
+          ['render'],
+        ]);
+      } else {
+        assert.deepEqual(starterLayout.slots, starterLayout.rows);
+      }
+    }
   });
 
   it('inserts, appends, and duplicates steps while keeping workflows valid', () => {
@@ -3101,6 +3216,14 @@ describe('Architectural contracts, graph invariants, and bug regressions', () =>
     assert.ok(inline.some((t) => t.kind === 'code' && t.text === 'REJECT'));
     assert.ok(inline.some((t) => t.kind === 'strong'));
     assert.ok(inline.some((t) => t.kind === 'em'));
+
+    // A step's task is flattened to one line for its card: block markers go, inline marks stay
+    assert.equal(
+      flattenMarkdown(
+        '## Plan\n\n- **Coordinator:** sample 3 with `random.sample`\n- **Worker:** write 5\n> A note',
+      ),
+      'Plan **Coordinator:** sample 3 with `random.sample` **Worker:** write 5 A note',
+    );
   });
 
   it('migrates prefs v2 -> v3 and enforces useWorkflowStore B9 resetUndo + adoptedEdits invariants', () => {

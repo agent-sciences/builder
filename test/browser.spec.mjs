@@ -3323,9 +3323,9 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
     config: '2 judges · max 1 retry',
     role: 'verify',
   });
-  await expect(inspector.locator('.mini-code')).toContainText('flipped scenarios');
-  await expect(inspector.locator('.mini-code')).toContainText('Return `ACCEPT` or `REJECT`');
-  await expect(inspector.locator('.mini-code')).not.toContainText('REVISE');
+  await expect(inspector.locator('.step-instructions')).toContainText('flipped scenarios');
+  await expect(inspector.locator('.step-instructions')).toContainText('Return ACCEPT or REJECT');
+  await expect(inspector.locator('.step-instructions')).not.toContainText('REVISE');
 
   // 6. Advanced -> Change step type safely converts Unusual options -> Work alone AND Generate image -> Outside check with zero main-session bleed
   await page.locator('.flow-card-main').first().click();
@@ -3345,8 +3345,8 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
   await openAdvanced(page);
   await inspector.getByLabel('Change step type').selectOption('outside-check');
   await expect(inspector.locator('.eyebrow')).toContainText('Outside check');
-  await expect(inspector.locator('.mini-code')).not.toContainText('main session');
-  await expect(inspector.locator('.mini-code')).toContainText('1 independent evaluator');
+  await expect(inspector.locator('.step-instructions')).not.toContainText('main session');
+  await expect(inspector.locator('.step-instructions')).toContainText('1 independent evaluator');
 
   // Review a draft starter opens cleanly with first-class Combine (synthesize icon) and Test a counterexample
   await page.goto(`${baseUrl}/?starter=review-a-draft`);
@@ -3684,4 +3684,111 @@ test('chat attachments follow authored source settings through copy, reload and 
   const required = await clipboard(page);
   expect(required).toContain('Required: “Meeting transcript” (a readable attachment)');
   expect(required).not.toContain('Ignored URL text');
+});
+
+test('repeated rounds keep their columns, and step text is read as Markdown', async ({ page }) => {
+  const task = (id) => `**Coordinator:** hand over the list. **Worker:** do \`${id}\`.`;
+  const single = (id, inputs, extra = {}) => ({
+    id,
+    kind: 'single',
+    name: id,
+    task: task(id),
+    inputs,
+    outputLabel: `${id} out`,
+    ...extra,
+  });
+  const each = (id, list) => ({
+    id,
+    kind: 'map',
+    name: id,
+    task: task(id),
+    inputs: [list],
+    listInput: list,
+    maxItems: 3,
+    outputLabel: `${id} out`,
+  });
+  const rounds = {
+    schemaVersion: 3,
+    id: 'rounds',
+    name: 'Rounds',
+    description: '',
+    inputs: [{ id: 'topic', name: 'Topic', sample: '', shared: true, required: true }],
+    outputName: 'Result',
+    steps: [
+      single('seed', []),
+      each('expand-1', 'seed'),
+      single('keep-1', ['seed', 'expand-1']),
+      each('expand-2', 'expand-1'),
+      single('keep-2', ['keep-1', 'expand-2']),
+      each('expand-3', 'expand-2'),
+      single('keep-3', ['keep-2', 'expand-3']),
+      single('finish', ['keep-3'], { executionContext: 'main-session' }),
+    ],
+  };
+  const encoded = Buffer.from(JSON.stringify(rounds), 'utf8').toString('base64url');
+  await page.goto(`${baseUrl}/#s=${encoded}`);
+  await expect(page.locator('.flow-card')).toHaveCount(8);
+
+  // The kept lists go down the left and the expansions down the right, first and last rounds
+  // included; the seed and the finish stay centred between them.
+  const centre = (id) =>
+    page.locator(`.flow-card[data-step-id="${id}"]`).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return Math.round(box.left + box.width / 2);
+    });
+  const keeps = await Promise.all(['keep-1', 'keep-2', 'keep-3'].map(centre));
+  const expands = await Promise.all(['expand-1', 'expand-2', 'expand-3'].map(centre));
+  expect(new Set(keeps).size).toBe(1);
+  expect(new Set(expands).size).toBe(1);
+  expect(keeps[0]).toBeLessThan(expands[0]);
+  for (const id of ['seed', 'finish']) {
+    const x = await centre(id);
+    expect(x).toBeGreaterThan(keeps[0]);
+    expect(x).toBeLessThan(expands[0]);
+  }
+
+  // The seed reaches the first kept list straight down the empty column, not round the gutter,
+  // and no label lies over a card.
+  await expect(page.locator('.flow-wire-drop')).toHaveCount(1);
+  await expect(page.locator('.flow-wire-skip')).toHaveCount(0);
+  await expect(page.locator('.flow-label-drop')).toHaveText('seed out');
+  const dropLabel = await page.locator('.flow-label-drop').boundingBox();
+  expect(Math.abs(dropLabel.x + dropLabel.width / 2 - keeps[0])).toBeLessThan(2);
+  const overlaps = await page.evaluate(() => {
+    const boxes = (selector) =>
+      [...document.querySelectorAll(selector)].map((el) => el.getBoundingClientRect());
+    let hits = 0;
+    for (const l of boxes('.flow-label')) {
+      for (const c of boxes('.flow-card')) {
+        if (
+          Math.min(l.right, c.right) - Math.max(l.left, c.left) > 1 &&
+          Math.min(l.bottom, c.bottom) - Math.max(l.top, c.top) > 1
+        ) {
+          hits++;
+        }
+      }
+    }
+    return hits;
+  });
+  expect(overlaps).toBe(0);
+
+  // A card reads its task as Markdown, still on two lines
+  const preview = page.locator('.flow-card[data-step-id="keep-1"] .flow-task');
+  await expect(preview.locator('strong').first()).toHaveText('Coordinator:');
+  await expect(preview.locator('code')).toHaveText('keep-1');
+  await expect(preview).not.toContainText('**');
+  const previewLines = await preview.evaluate(
+    (el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight),
+  );
+  expect(previewLines).toBeLessThan(2.5);
+
+  // So do the step's instructions in the inspector
+  await page.locator('.flow-card[data-step-id="keep-1"] .flow-card-main').click();
+  await openAdvanced(page);
+  const instructions = page
+    .getByRole('complementary', { name: 'Step settings' })
+    .locator('.step-instructions');
+  await expect(instructions.locator('strong', { hasText: 'How to run:' })).toBeVisible();
+  await expect(instructions.locator('strong', { hasText: 'Worker:' })).toBeVisible();
+  await expect(instructions).not.toContainText('**');
 });

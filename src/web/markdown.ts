@@ -79,6 +79,18 @@ export function parseInlineMarkdown(input: string): InlineToken[] {
   return tokens;
 }
 
+/**
+ * Flattens Markdown to one line for a clamped preview. Heading, quote and bullet markers go;
+ * inline marks stay, to be read by `parseInlineMarkdown`.
+ */
+export function flattenMarkdown(markdown: string): string {
+  return markdown
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/^(?:#{1,6}\s+|>\s?|[-*+]\s+)/, ''))
+    .filter(Boolean)
+    .join(' ');
+}
+
 function splitTableRow(line: string): string[] {
   const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
   const cells: string[] = [];

@@ -49,6 +49,8 @@ import {
   TopologyIcon,
   TrashIcon,
 } from './icons.tsx';
+import { flattenMarkdown } from './markdown.ts';
+import { InlineMarkdown } from './SafeMarkdown.tsx';
 
 export { stepPatternSummary, type StepPatternMeta };
 
@@ -418,6 +420,23 @@ export function Flow({
           mid: [(scx + tcx) / 2, midY],
           labelLeft: scx < tcx - 24,
         });
+        continue;
+      }
+
+      if (edge.kind === 'drop') {
+        // The rows between leave this step's column empty: curve into the column as a `next`
+        // wire would, then run straight down it.
+        const sy = s.y + s.h;
+        const ty = t.y - 2;
+        const nextRow = layout.rows[(layout.rowOf[edge.from] ?? 0) + 1] ?? [];
+        const tops = nextRow.flatMap((id) => (boxes[id] ? [boxes[id].y] : []));
+        const turnY = tops.length ? Math.min(...tops) : ty;
+        const midY = (sy + turnY) / 2;
+        const d =
+          Math.abs(scx - tcx) < 1
+            ? `M ${scx} ${sy} L ${tcx} ${ty}`
+            : `M ${scx} ${sy} C ${scx} ${midY}, ${tcx} ${midY}, ${tcx} ${turnY} L ${tcx} ${ty}`;
+        result.push({ edge, d, mid: [tcx, (turnY + ty) / 2] });
         continue;
       }
 
@@ -859,9 +878,12 @@ export function Flow({
             </div>
           </section>
         </div>
-        {layout.rows.map((row, rowIndex) => (
+        {layout.slots.map((row, rowIndex) => (
           <div key={rowIndex} className="flow-row">
-            {row.map((id) => {
+            {row.map((id, col) => {
+              if (id === null) {
+                return <div key={`empty:${col}`} className="flow-slot-empty" aria-hidden="true" />;
+              }
               const step = stepById.get(id);
               if (!step) return null;
               const comp = resolveComponent(step);
@@ -932,7 +954,11 @@ export function Flow({
                         {outputId === id && <span className="flow-out">Final output</span>}
                       </span>
                       <span className="flow-task">
-                        {step.kind === 'check' ? step.criterion || step.task || '' : step.task}
+                        <InlineMarkdown
+                          text={flattenMarkdown(
+                            step.kind === 'check' ? step.criterion || step.task || '' : step.task,
+                          )}
+                        />
                       </span>
                       {(extraChips.length > 0 || winnerCue) && (
                         <span className="flow-chips">
@@ -1117,6 +1143,20 @@ export function Flow({
                   +
                 </button>
               </div>
+            );
+          }
+          if (edge.kind === 'drop') {
+            if (!edge.label) return null;
+            return (
+              <span
+                key={edge.id}
+                className={
+                  'flow-label flow-label-drop' + (flash?.edges.includes(edge.id) ? ' flash' : '')
+                }
+                style={{ left: mid[0], top: mid[1] }}
+              >
+                {edge.label}
+              </span>
             );
           }
           if (!wide || !edge.label) return null;

@@ -35,6 +35,7 @@ import { CAPABILITY_LABELS, PLATFORMS, type PlatformId } from '../core/platforms
 import type { Diagnostic } from '../core/diagnostics.ts';
 import { compileStepPreview } from '../core/compile.ts';
 import { CloseIcon, TopologyIcon } from './icons.tsx';
+import { SafeMarkdown } from './SafeMarkdown.tsx';
 
 /**
  * A number box that lets the user type freely. A value inside the allowed range is applied at
@@ -919,7 +920,7 @@ export function StepInspector({
 
           <div className="field">
             <span>Instructions this step will be given</span>
-            <pre className="mini-code">{compiledPreview}</pre>
+            <SafeMarkdown text={compiledPreview} className="step-instructions" />
           </div>
 
           {overrideStepId === step.id && (
