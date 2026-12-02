@@ -57,7 +57,7 @@ export function Palette({
     >
       <div className="palette-head">
         <h2 id="palette-title" className="palette-title">
-          Patterns
+          Add a step
         </h2>
         <span className="palette-hint">Click or drag</span>
       </div>

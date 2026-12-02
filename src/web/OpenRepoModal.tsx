@@ -51,7 +51,7 @@ export function OpenRepoModal({
   return (
     <Dialog titleId="open-repo-title" onClose={onClose}>
       <div className="modal-head">
-        <h2 id="open-repo-title">Open a workflow</h2>
+        <h2 id="open-repo-title">Load your own workflow</h2>
         <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
           <CloseIcon />
         </button>

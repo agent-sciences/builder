@@ -67,7 +67,7 @@ const undoButton = (page) => page.locator('.bar-history').getByRole('button', { 
 async function placeFromPalette(page, name, slot = 'end') {
   const blank = (await page.locator('.flow-card').count()) === 0;
   await page
-    .getByRole('navigation', { name: 'Patterns' })
+    .getByRole('navigation', { name: 'Add a step' })
     .getByRole('button', { name, exact: true })
     .click();
   if (blank) return;
@@ -136,6 +136,11 @@ async function openRun(page) {
   return dialog;
 }
 
+/** The platform choice in the top bar: a select labelled "Run on". */
+function barPlatform(page) {
+  return page.locator('.studio-header').getByLabel('Run on');
+}
+
 async function openChecks(page) {
   const panel = page.getByRole('dialog', { name: 'Platform checks' });
   if ((await panel.count()) === 0) await page.locator('.checks-chip').click();
@@ -168,11 +173,11 @@ test('one screen: the editor at rest, with Run as a dialog that copies the promp
   await expect(page.locator('.flow-card')).toHaveCount(4);
   await expect(page.locator('.flow-insert').first()).toBeHidden();
   await expect(page.getByRole('button', { name: '+ Add step' })).toBeHidden();
-  await expect(page.getByRole('navigation', { name: 'Patterns' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Add a step' })).toBeVisible();
   await expect(page.getByRole('complementary')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Edit workflow' })).toHaveCount(0);
-  await expect(page.locator('.checks-chip')).toHaveText('Ready · ChatGPT (Paid)');
+  await expect(page.locator('.checks-chip')).toHaveText('Ready');
 
   // Run asks for the inputs and the platform. The dialog takes focus, on the first input
   const runButton = page.getByRole('button', { name: 'Run', exact: true });
@@ -206,6 +211,14 @@ test('one screen: the editor at rest, with Run as a dialog that copies the promp
     'URL: https://raw.githubusercontent.com/agent-sciences/systems/main/write-a-story/README.md',
   );
 
+  // What to do in ChatGPT before sending is one line above the copy button, where it is read
+  // before the prompt leaves the page
+  const setup = run.locator('.run-setup');
+  await expect(setup).toHaveText('In ChatGPT, Work mode gives best results');
+  const setupBox = await setup.boundingBox();
+  const copyBox = await run.getByRole('button', { name: 'Copy prompt' }).boundingBox();
+  expect(setupBox.y + setupBox.height).toBeLessThanOrEqual(copyBox.y);
+
   // Copying lists what to do next, with the platform's setup step as a step of its own
   await run.getByRole('button', { name: 'Copy prompt' }).click();
   const next = run.locator('.next-step');
@@ -215,7 +228,7 @@ test('one screen: the editor at rest, with Run as a dialog that copies the promp
     'href',
     'https://chatgpt.com/',
   );
-  await expect(next.locator('li').nth(1)).toContainText('Switch the composer from Chat to Work');
+  await expect(next.locator('li').nth(1)).toHaveText('Switch from Chat to Work mode.');
   await expect(next.locator('li').nth(2)).toHaveText('Paste the prompt and send it.');
   expect(await clipboard(page)).toBe(await prompt.innerText());
 
@@ -284,9 +297,9 @@ test('one screen: the editor at rest, with Run as a dialog that copies the promp
   // The dialog and the top bar share one platform choice, remembered between visits
   await platform.selectOption('free-single-chat');
   await page.keyboard.press('Escape');
-  await expect(page.locator('.checks-chip')).toContainText('Free / Single chat');
+  await expect(barPlatform(page)).toHaveValue('free-single-chat');
   await page.reload();
-  await expect(page.locator('.checks-chip')).toContainText('Free / Single chat');
+  await expect(barPlatform(page)).toHaveValue('free-single-chat');
   await openRun(page);
   await platform.selectOption('chatgpt-paid');
   await page.keyboard.press('Escape');
@@ -1218,7 +1231,7 @@ test('flow is readable, routes skip and retry edges, and supports insert and dup
   expect(await cardBoxes()).toEqual(atRest);
 
   // Drag a step onto the connection between "Choose a premise" and "Write the story"
-  const palette = page.getByRole('navigation', { name: 'Patterns' });
+  const palette = page.getByRole('navigation', { name: 'Add a step' });
   const betweenSlot = page.locator('.flow-insert').nth(1);
   await expect(betweenSlot).toBeHidden();
   await palette.getByRole('button', { name: 'Outside check' }).hover();
@@ -1264,7 +1277,7 @@ test('flow is readable, routes skip and retry edges, and supports insert and dup
   // sits first in the list
   await page.goto(baseUrl);
   await expect(heading(page, 'Write a story')).toBeVisible();
-  await expect(page.locator('.checks-chip')).toHaveText('Ready · ChatGPT (Paid)');
+  await expect(page.locator('.checks-chip')).toHaveText('Ready');
   const titleMenu = await openMenu(page);
   await expect(titleMenu.locator('.menu-list .menu-item').first()).toHaveText('The prover');
   await page.keyboard.press('Escape');
@@ -1325,20 +1338,19 @@ test('flow is readable, routes skip and retry edges, and supports insert and dup
   expect(rowTops[2]).toBeGreaterThan(rowTops[0]);
 });
 
-test('one platform control: the chip states readiness, and its panel holds the choice, the findings, other platforms and the estimate', async ({
+test('the platform is a labelled choice in the top bar; the chip beside it states readiness, and its panel holds the findings, the estimate and other platforms', async ({
   page,
 }) => {
   await page.goto(`${baseUrl}/?system=create-an-image`);
   const chip = page.locator('.checks-chip');
-  await expect(chip).toHaveText('1 warning · ChatGPT (Paid)');
-  // It is the only platform control on the page
-  await expect(page.getByLabel('Where will you run this?')).toHaveCount(0);
-  await expect(page.locator('.studio-header select')).toHaveCount(0);
-
-  const panel = await openChecks(page);
-  const platform = panel.getByLabel('Where will you run this?');
+  // The chip is a status and nothing else: it does not name the platform, which a reader took
+  // for part of a status and not for something they could change
+  await expect(chip).toHaveText('1 warning');
+  // The choice is the one select in the bar, with its label beside it
+  const platform = barPlatform(page);
+  await expect(page.locator('.studio-header select')).toHaveCount(1);
+  await expect(page.locator('.bar-platform')).toHaveText(/^Run on/);
   await expect(platform).toHaveValue('chatgpt-paid');
-  await expect(platform).toBeFocused();
   await expect(platform.locator('option')).toHaveText([
     'ChatGPT (Paid)',
     'Claude (Paid)',
@@ -1346,6 +1358,11 @@ test('one platform control: the chip states readiness, and its panel holds the c
     'Claude Code',
     'Codex',
   ]);
+
+  // The panel does not repeat the choice; it takes focus, so Escape closes it
+  const panel = await openChecks(page);
+  await expect(panel.getByLabel('Where will you run this?')).toBeHidden();
+  await expect(panel).toBeFocused();
   await expect(panel).toContainText('may hit rate limits on ChatGPT (Paid)');
   await expect(panel).toContainText('About 15 agent runs.');
 
@@ -1366,7 +1383,9 @@ test('one platform control: the chip states readiness, and its panel holds the c
   // result beside its box. The chip keeps its own answer and names their problems beside it
   await openChecks(page);
   await platform.selectOption('chatgpt-paid');
-  await expect(chip).toHaveText('1 warning · ChatGPT (Paid)');
+  await expect(chip).toHaveText('1 warning');
+  const others = panel.getByRole('group', { name: 'Also show problems on' });
+  await expect(others.getByRole('checkbox')).toHaveCount(4);
   await panel.getByRole('checkbox', { name: 'Claude (Paid)' }).check();
   await panel.getByRole('checkbox', { name: 'Codex' }).check();
   await expect(panel.locator('.also-check-row', { hasText: 'Claude (Paid)' })).toContainText(
@@ -1381,7 +1400,7 @@ test('one platform control: the chip states readiness, and its panel holds the c
   );
   const chipText = chip.locator('.checks-chip-text');
   const chipAlso = chip.locator('.checks-chip-also');
-  await expect(chipText).toHaveText('1 warning · ChatGPT (Paid)');
+  await expect(chipText).toHaveText('1 warning');
   await expect(chipAlso).toHaveText('2 problems on 2 other platforms');
 
   // The step they concern says so on its card, under nothing of its own on ChatGPT
@@ -1426,11 +1445,13 @@ test('one platform control: the chip states readiness, and its panel holds the c
 
   // Rate-limit warnings count in the chip, and the setup tip is listed with them
   await page.goto(`${baseUrl}/?system=prover`);
-  await expect(chip).toHaveText('1 warning · ChatGPT (Paid)');
+  await expect(chip).toHaveText('1 warning');
   await openChecks(page);
   await expect(panel).toContainText('Whole workflow');
   await expect(panel).toContainText('rate limits');
-  await expect(panel).toContainText('Switch the composer from Chat to Work');
+  await expect(panel).toContainText(
+    'In ChatGPT, Work mode gives best results. Chat mode runs every step in one chat, with no separate agents.',
+  );
   await expect(panel).toContainText('About 13–26 agent runs.');
 
   // Free tier: step-specific degradation is stated on the card, not hidden in a tooltip
@@ -1443,7 +1464,8 @@ test('one platform control: the chip states readiness, and its panel holds the c
   await expect(page.locator('.flow-card').nth(2)).toContainText(
     'Runs in the same chat as the drafter (not independent)',
   );
-  await expect(chip).toHaveText('2 warnings · Free / Single chat');
+  await expect(chip).toHaveText('2 warnings');
+  await expect(platform).toHaveValue('free-single-chat');
 });
 
 test('Reset can be undone, and the safety banners sit between the top bar and the canvas', async ({
@@ -1483,8 +1505,15 @@ test('the Run dialog shows at most one notice, in plain words, one line per kind
   ]);
   const notices = run.locator('.finding-banner');
   await expect(notices).toHaveCount(0);
-  // The setup tip is a next step after copying, not small print before it
-  await expect(run).not.toContainText('Switch the composer from Chat to Work');
+  // The one thing to do in the chat app first is not one of the notices: it has its own line on
+  // the copy button, only for a platform that needs it
+  await expect(run.locator('.run-setup')).toContainText('Work mode gives best results');
+  await platform.selectOption('claude-code');
+  await expect(run.locator('.run-setup')).toHaveCount(0);
+  await platform.selectOption('claude-paid');
+  await expect(run.locator('.run-setup')).toHaveCount(0);
+  await platform.selectOption('chatgpt-paid');
+  await expect(run.locator('.run-setup')).toBeVisible();
 
   // The transcript is supplied by the user, so the short prompt can travel without the demo.
   await expect(run.locator('.run-what')).toContainText('Copies a 3-line prompt');
@@ -1535,7 +1564,7 @@ test('a blank workflow is the input node, an end slot and one line; the palette 
   // once: nothing is picked up and no slot is asked for. It is wired to the input, and its
   // settings open
   const chooseRow = page
-    .getByRole('navigation', { name: 'Patterns' })
+    .getByRole('navigation', { name: 'Add a step' })
     .getByRole('button', { name: 'Choose', exact: true });
   await chooseRow.click();
   await expect(chooseRow).toHaveAttribute('aria-pressed', 'false');
@@ -1571,7 +1600,7 @@ test('palette: unified Explore · Develop · Converge · Verify rail; a click pi
   page,
 }) => {
   await page.goto(baseUrl);
-  const palette = page.getByRole('navigation', { name: 'Patterns' });
+  const palette = page.getByRole('navigation', { name: 'Add a step' });
   const items = palette.locator('.palette-btn');
   const cards = page.locator('.flow-card');
   const status = page.locator('.canvas-status');
@@ -1579,16 +1608,16 @@ test('palette: unified Explore · Develop · Converge · Verify rail; a click pi
 
   // At rest: 4 functional headings and 10 orthogonal rail blocks, all visible above the fold
   await expect(palette.locator('.palette-group-title')).toHaveText([
-    'Explore',
-    'Develop',
-    'Converge',
-    'Verify',
+    'Explore options',
+    'Develop the work',
+    'Converge on one',
+    'Verify the result',
   ]);
   await expect(palette.locator('.palette-name')).toHaveText([
-    'Unusual options',
+    'Sample diverse ideas',
     'Work apart',
     'Work alone',
-    'Split & map',
+    'Divide the work',
     'Work together',
     'Choose',
     'Combine',
@@ -1597,7 +1626,7 @@ test('palette: unified Explore · Develop · Converge · Verify rail; a click pi
     'Test a counterexample',
   ]);
   for (const help of await palette.locator('.palette-help').all()) await expect(help).toBeVisible();
-  await expect(palette.getByRole('heading')).toHaveText('Patterns');
+  await expect(palette.getByRole('heading')).toHaveText('Add a step');
   await expect(palette.getByRole('tooltip')).toHaveCount(0);
   // A row is named by its component name alone, and described by what it does
   const workApart = palette.locator('.palette-btn[data-pattern="work-apart"]');
@@ -1803,64 +1832,60 @@ test('“Ready” does not cover a step nobody has written: the chip, the card a
   await page.goto(baseUrl);
   const chip = page.locator('.checks-chip');
   const cards = page.locator('.flow-card');
-  await expect(chip).toHaveText('Ready · ChatGPT (Paid)');
+  await expect(chip).toHaveText('Ready');
 
   // A step with the wording its type starts with is not finished, and a step added by mistake
   // looks exactly like this. The workflow still compiles, so it is a warning and not a blocker
   await placeFromPalette(page, 'Work apart');
-  await expect(chip).toHaveText('1 step needs wording · ChatGPT (Paid)');
+  await expect(chip).toHaveText('1 step needs configuration');
   await expect(chip).toHaveClass(/sev-warning/);
-  await expect(cards.last().locator('.flow-finding')).toHaveText('Still has placeholder wording');
+  await expect(cards.last().locator('.flow-finding')).toHaveText('Needs configuration');
+  // …and its default instructions are drawn as a placeholder, not as the step's task
+  await expect(cards.last().locator('.flow-task')).toHaveClass(/is-default/);
+  await expect(cards.first().locator('.flow-task')).not.toHaveClass(/is-default/);
   const panel = page.getByRole('complementary', { name: 'Step settings' });
   await expect(panel).toContainText(
-    '"Work apart" still has the placeholder wording it was added with. Say what it should do, or start from an example.',
+    '"Work apart" still has its default instructions. Replace them with what this step should do, or start from an example.',
   );
   const checks = await openChecks(page);
   await expect(checks.locator('.warn-item.sev-warning')).toHaveCount(1);
   await expect(checks.locator('.warn-item.sev-warning')).toContainText(
-    'still has the placeholder wording',
+    'still has its default instructions',
   );
   await page.keyboard.press('Escape');
   const run = await openRun(page);
   await expect(run.locator('.finding-banner.sev-warning')).toHaveText(
-    'Work apart: Still has placeholder wording.',
+    'Work apart: Needs configuration.',
   );
   await expect(run.getByRole('button', { name: 'Copy prompt' })).toBeEnabled();
   await page.keyboard.press('Escape');
 
   // A second one is counted; a platform's own warning beside them makes it plain "warnings"
   await placeFromPalette(page, 'Work alone');
-  await expect(chip).toHaveText('2 steps need wording · ChatGPT (Paid)');
-  await (
-    await openChecks(page)
-  )
-    .getByLabel('Where will you run this?')
-    .selectOption('free-single-chat');
-  await expect(chip).toHaveText(/^\d+ warnings · Free \/ Single chat$/);
-  await page
-    .getByRole('dialog', { name: 'Platform checks' })
-    .getByLabel('Where will you run this?')
-    .selectOption('chatgpt-paid');
-  await page.keyboard.press('Escape');
+  await expect(chip).toHaveText('2 steps need configuration');
+  await barPlatform(page).selectOption('free-single-chat');
+  await expect(chip).toHaveText(/^\d+ warnings$/);
+  await barPlatform(page).selectOption('chatgpt-paid');
   await undoButton(page).click();
-  await expect(chip).toHaveText('1 step needs wording · ChatGPT (Paid)');
+  await expect(chip).toHaveText('1 step needs configuration');
 
   // Saying what the step should do clears it; so does starting from an example
   await cards.last().locator('.flow-card-main').click();
   await panel.getByLabel('What should each isolated agent do?').fill('Suggest a title.');
-  await expect(chip).toHaveText('Ready · ChatGPT (Paid)');
+  await expect(chip).toHaveText('Ready');
   await expect(cards.last().locator('.flow-finding')).toHaveCount(0);
   await placeFromPalette(page, 'Outside check');
-  await expect(chip).toHaveText('1 step needs wording · ChatGPT (Paid)');
+  await expect(chip).toHaveText('1 step needs configuration');
   await panel.getByLabel('Start from an example').selectOption({ label: 'Check brief & clarity' });
-  await expect(chip).toHaveText('Ready · ChatGPT (Paid)');
+  await expect(chip).toHaveText('Ready');
 
   // No starter opens in this state
   for (const starter of STARTER_CATALOG.workflows) {
     await page.goto(`${baseUrl}/?system=${starter.id}`);
     await expect(heading(page, starter.name)).toBeVisible();
-    await expect(page.locator('.flow-finding', { hasText: 'placeholder' })).toHaveCount(0);
-    await expect(chip).not.toContainText('wording');
+    await expect(page.locator('.flow-finding', { hasText: 'instructions' })).toHaveCount(0);
+    await expect(page.locator('.flow-task.is-default')).toHaveCount(0);
+    await expect(chip).not.toContainText('instructions');
   }
 });
 
@@ -1940,14 +1965,145 @@ test('small conventions: a blank workflow’s chip does not read as a menu, and 
   await expect(chip).toHaveText('Not ready');
   const checks = await openChecks(page);
   await expect(checks).toContainText('Add at least one step to run or share this workflow.');
-  await expect(checks.getByLabel('Where will you run this?')).toBeVisible();
+  await expect(checks.getByLabel('Where will you run this?')).toBeHidden();
+  await expect(barPlatform(page)).toBeVisible();
+});
+
+test('step cards cannot be dragged for now; steps still come from the palette by drag or click', async ({
+  page,
+}) => {
+  await page.goto(baseUrl);
+  const cards = page.locator('.flow-card');
+  await expect(cards).toHaveCount(4);
+  for (const index of [0, 1, 2, 3]) {
+    await expect(cards.nth(index)).toHaveAttribute('draggable', 'false');
+  }
+  expect(
+    await cards
+      .first()
+      .locator('.flow-card-main')
+      .evaluate((el) => getComputedStyle(el).cursor),
+  ).not.toBe('grab');
+  await expect(page.locator('.palette-btn').first()).toHaveAttribute('draggable', 'true');
+});
+
+// Moving a step by dragging its card is switched off in App.tsx (STEP_DRAG_ENABLED). This test
+// covers it and runs again when that switch is turned back on.
+test.skip('a step card can be dragged to another slot: it keeps its settings, a line says where it went, and Undo puts it back', async ({
+  page,
+}) => {
+  await page.goto(baseUrl);
+  const cards = page.locator('.flow-card');
+  const names = () => page.locator('.flow-card .flow-name').allInnerTexts();
+  const original = ['Generate premises', 'Choose a premise', 'Write the story', 'Edit the story'];
+  expect(await names()).toEqual(original);
+
+  // A card says it can be picked up
+  const edit = page.locator('.flow-card', { hasText: 'Edit the story' });
+  await expect(edit).toHaveAttribute('draggable', 'true');
+  expect(await edit.locator('.flow-card-main').evaluate((el) => getComputedStyle(el).cursor)).toBe(
+    'grab',
+  );
+
+  // In the air: the card dims, the flow shows the slots it can go to, and the slots that would
+  // put it back where it is (beside itself, and the end for the last step) are not offered
+  const first = await cards.nth(0).boundingBox();
+  const second = await cards.nth(1).boundingBox();
+  const gapX = first.x + first.width / 2;
+  const gapY = (first.y + first.height + second.y) / 2;
+  const slots = page.locator('.flow-insert');
+  await edit.locator('.flow-name').hover();
+  await page.mouse.down();
+  await page.mouse.move(gapX, gapY, { steps: 8 });
+  await page.mouse.move(gapX + 1, gapY + 1);
+  await expect(edit).toHaveClass(/is-moving/);
+  await expect(slots.nth(0)).toBeVisible();
+  await expect(slots.nth(0)).toHaveClass(/drop-over/);
+  await expect(slots.nth(1)).toBeVisible();
+  await expect(slots.nth(2)).toBeHidden();
+  await expect(page.locator('[data-drop-slot="end"]')).toBeHidden();
+  await expect(page.locator('[data-drop-slot="start"]')).toBeVisible();
+  await page.mouse.up();
+
+  // Dropped: the same step, with its own wording, in its new place. The line says where it
+  // went and what produces the result now; nothing is opened or selected for the user
+  expect(await names()).toEqual([
+    'Generate premises',
+    'Edit the story',
+    'Choose a premise',
+    'Write the story',
+  ]);
+  await expect(cards.nth(1)).toContainText('Edit for clarity, continuity, and economy');
+  await expect(cards).toHaveCount(4);
+  await expect(page.locator('.flow-card.is-moving')).toHaveCount(0);
+  await expect(page.locator('.flow-card.selected')).toHaveCount(0);
+  const status = page.locator('.canvas-status');
+  await expect(status).toContainText(
+    'Moved Edit the story after Generate premises. Write the story now produces the final output.',
+  );
+  await expect(cards.nth(3)).toContainText('Final output');
+  await expect(page.locator('.checks-chip')).toHaveText('Ready');
+
+  // One Undo puts it back
+  await status.getByRole('button', { name: 'Undo' }).click();
+  expect(await names()).toEqual(original);
+  await expect(cards.nth(3)).toContainText('Final output');
+
+  // Onto another card: it goes straight after that step
+  const premises = await cards.nth(0).boundingBox();
+  await edit.locator('.flow-name').hover();
+  await page.mouse.down();
+  await page.mouse.move(premises.x + premises.width / 2, premises.y + premises.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.move(premises.x + premises.width / 2 + 1, premises.y + premises.height / 2 + 1);
+  await expect(cards.nth(0)).toHaveClass(/drop-after/);
+  await page.mouse.up();
+  expect((await names())[1]).toBe('Edit the story');
+  await undoButton(page).click();
+  expect(await names()).toEqual(original);
+
+  // A click is still a click: it opens the step
+  await edit.locator('.flow-card-main').click();
+  await expect(page.getByLabel('Step name')).toHaveValue('Edit the story');
+  await page.keyboard.press('Escape');
+
+  // Moving the step a check sends work back to below the check ends that loop, and says so
+  await page.goto(`${baseUrl}/?system=prover`);
+  await expect(page.locator('.flow-label-gutter.retry')).toHaveCount(1);
+  const explore = cards.nth(0);
+  await page.locator('.flow-output-row').scrollIntoViewIfNeeded();
+  await explore.scrollIntoViewIfNeeded();
+  await explore.locator('.flow-name').hover();
+  await page.mouse.down();
+  const exploreBox = await explore.boundingBox();
+  await page.mouse.move(exploreBox.x + exploreBox.width / 2 + 12, exploreBox.y + 30, { steps: 3 });
+  const endSlot = page.locator('[data-drop-slot="end"]');
+  await expect(endSlot).toBeVisible();
+  await endSlot.hover();
+  const endBox = await endSlot.boundingBox();
+  await page.mouse.move(endBox.x + endBox.width / 2 + 1, endBox.y + endBox.height / 2 + 1);
+  await expect(endSlot).toHaveClass(/drop-over/);
+  await page.mouse.up();
+  await expect(status).toContainText('It now produces the final output.');
+  await expect(status).toContainText('Removed retry loop on');
+  await expect(page.locator('.flow-label-gutter.retry')).toHaveCount(0);
+  await status.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('.flow-label-gutter.retry')).toHaveCount(1);
+
+  // With one step there is nowhere to move it, so its card is not draggable
+  await chooseFromMenu(page, 'New blank workflow');
+  await page.getByLabel('Workflow name').press('Escape');
+  await placeFromPalette(page, 'Work alone');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toHaveAttribute('draggable', 'false');
 });
 
 test('palette: a step type can be dragged onto a between-step drop bar or onto the end drop bar', async ({
   page,
 }) => {
   await page.goto(baseUrl);
-  const palette = page.getByRole('navigation', { name: 'Patterns' });
+  const palette = page.getByRole('navigation', { name: 'Add a step' });
   const slot = page.locator('.flow-insert').first();
 
   // Drop targets stay hidden at rest on desktop, appear wide while dragging, and light up under pointer
@@ -2137,7 +2293,7 @@ test('cards, workflow brief, and input node: split Pattern vs. Task panes with c
   const first = cards.first();
   await expect(first.locator('.flow-name')).toHaveText('Generate premises');
   await expect(first.locator('.flow-sym')).toHaveAttribute('data-icon', 'unusual');
-  await expectCardPattern(first, 'Unusual options', {
+  await expectCardPattern(first, 'Sample diverse ideas', {
     actors: '1',
     config: '5 options',
     role: 'explore',
@@ -2315,7 +2471,7 @@ test('phone: no rail; the "+" in the flow opens the 10 patterns across 4 roles a
 }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto(baseUrl);
-  await expect(page.getByRole('navigation', { name: 'Patterns' })).toBeHidden();
+  await expect(page.getByRole('navigation', { name: 'Add a step' })).toBeHidden();
   expect((await page.locator('.workspace').boundingBox()).width).toBe(390);
   // On a phone (no rail), both inline "+" buttons and "+ Add step" stay visible
   await expect(page.getByRole('button', { name: '+ Add step' })).toBeVisible();
@@ -2326,12 +2482,12 @@ test('phone: no rail; the "+" in the flow opens the 10 patterns across 4 roles a
   const sheet = page.getByRole('dialog', { name: 'Add a step' });
   await expect(sheet.locator('.step-menu-title')).toHaveText([
     'Suggested next',
-    'Explore',
-    'Develop',
-    'Converge',
-    'Verify',
+    'Explore options',
+    'Develop the work',
+    'Converge on one',
+    'Verify the result',
   ]);
-  // After Unusual options (competing candidates), compact Suggested next pills offer Choose, Ask me, Work together
+  // After Sample diverse ideas (competing candidates), compact Suggested next pills offer Choose, Ask me, Work together
   await expect(sheet.locator('.step-menu-pill')).toHaveText(['Choose', 'Ask me', 'Work together']);
   // Zero duplicate data-pattern attributes inside the menu
   await expect(sheet.locator('[data-pattern="choose"]')).toHaveCount(1);
@@ -2638,7 +2794,7 @@ test('right panel: absent until something is selected; basics first, inputs alwa
   const anyPanel = page.getByRole('complementary');
   await expect(anyPanel).toHaveCount(0);
   // With no panel the flow has the whole window beside the step palette
-  const rail = (await page.getByRole('navigation', { name: 'Patterns' }).boundingBox()).width;
+  const rail = (await page.getByRole('navigation', { name: 'Add a step' }).boundingBox()).width;
   const canvasWidth = (await page.locator('.workspace').boundingBox()).width;
   expect(canvasWidth).toBe(1500 - rail);
 
@@ -2735,8 +2891,8 @@ test('Open takes one pasted link; dialogs take focus, close on Escape and give f
   await mockRepo(page);
   await page.goto(baseUrl);
   const title = page.locator('.title-switch');
-  await chooseFromMenu(page, 'Open from GitHub or a file…');
-  const dialog = page.getByRole('dialog', { name: 'Open a workflow' });
+  await chooseFromMenu(page, 'Load your own…');
+  const dialog = page.getByRole('dialog', { name: 'Load your own workflow' });
   const link = dialog.getByLabel('GitHub link, or owner/repo');
   await expect(link).toBeFocused();
   await expect(dialog.getByLabel('Branch or commit')).toBeHidden();
@@ -2759,7 +2915,7 @@ test('Open takes one pasted link; dialogs take focus, close on Escape and give f
   await expect(title).toBeFocused();
 
   // One pasted link carries the repository, the branch and the folder
-  await chooseFromMenu(page, 'Open from GitHub or a file…');
+  await chooseFromMenu(page, 'Load your own…');
   await link.fill('https://github.com/alice/flows/tree/dev/write-a-story');
   await expect(dialog).toContainText('Opens alice/flows › dev › write-a-story.');
   await dialog.getByRole('button', { name: 'Open', exact: true }).click();
@@ -2768,6 +2924,64 @@ test('Open takes one pasted link; dialogs take focus, close on Escape and give f
   expect(params.get('repo')).toBe('alice/flows');
   expect(params.get('ref')).toBe('dev');
   expect(params.get('path')).toBe('write-a-story');
+});
+
+test('top bar: the tool is named, the workflow picker is labelled "System", and "Load your own…" opens the dialog; the extras give way on a narrower window', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(baseUrl);
+  const bar = page.locator('.studio-header');
+  await expect(bar.locator('.brand-name')).toHaveText('Agent Systems Studio');
+  // The open workflow is drawn as a control: bordered, with the name and a chevron inside. Its
+  // label, "System", stands outside to the left, set like "Run on" at the other end of the bar
+  const picker = bar.locator('.title-switch');
+  await expect(picker).toHaveText('Write a story');
+  await expect(picker.locator('svg')).toHaveCount(1);
+  const label = bar.locator('.title-label');
+  await expect(label).toHaveText('System');
+  const [labelBox, pickerBox] = [await label.boundingBox(), await picker.boundingBox()];
+  expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(pickerBox.x);
+  const runOn = bar.getByText('Run on', { exact: true });
+  const type = (el) => getComputedStyle(el).fontSize + getComputedStyle(el).color;
+  expect(await label.evaluate(type)).toBe(await runOn.evaluate(type));
+  await expect(heading(page, 'Write a story')).toHaveText('Write a story');
+  expect(await picker.evaluate((el) => parseFloat(getComputedStyle(el).borderTopWidth))).toBe(1);
+  await picker.click();
+  await expect(page.locator('.title-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Bringing in a workflow of your own has a button of its own, and the same name in the menu
+  await bar.getByRole('button', { name: 'Load your own…' }).click();
+  const load = page.getByRole('dialog', { name: 'Load your own workflow' });
+  await expect(load.getByLabel('GitHub link, or owner/repo')).toBeFocused();
+  await load.getByRole('button', { name: 'Close' }).click();
+  const menu = await openMenu(page);
+  await expect(menu.locator('.menu-item-name').first()).toHaveText('Load your own…');
+  await page.keyboard.press('Escape');
+
+  // A long name on the longest platform still shows whole at a common laptop width
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(`${baseUrl}/?starter=prepare-meeting-minutes`);
+  await barPlatform(page).selectOption('free-single-chat');
+  const name = page.locator('.title-text');
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+  // Narrower, the tool's name and the Load button go first (the mark and the menu remain),
+  // then the two small labels; nothing runs off the bar
+  for (const [width, shown] of [
+    [1279, { name: false, load: false, labels: true }],
+    [1100, { name: false, load: false, labels: false }],
+  ]) {
+    await page.setViewportSize({ width, height: 768 });
+    await expect(bar.locator('.brand-name')).toBeHidden();
+    await expect(bar.getByRole('button', { name: 'Load your own…' })).toBeHidden();
+    await expect(bar.locator('.title-label')).toBeVisible({ visible: shown.labels });
+    await expect(bar.getByText('Run on', { exact: true })).toBeVisible({ visible: shown.labels });
+    await expect(barPlatform(page)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
 });
 
 test('Share: a link to edit, or publishing to GitHub as ordered steps', async ({ page }) => {
@@ -2901,11 +3115,11 @@ test('title menu: one place to switch workflows, with a loaded repository above 
   await expect(menu.locator('.menu-source')).toHaveCount(0);
 
   // The file actions follow the lists
-  for (const name of ['New blank workflow', 'Open from GitHub or a file…', 'Workflow details']) {
+  for (const name of ['New blank workflow', 'Load your own…', 'Workflow details']) {
     await expect(menu.getByRole('button', { name, exact: true })).toBeVisible();
   }
-  await menu.getByRole('button', { name: 'Open from GitHub or a file…' }).click();
-  await expect(page.getByRole('dialog', { name: 'Open a workflow' })).toBeVisible();
+  await menu.getByRole('button', { name: 'Load your own…' }).click();
+  await expect(page.getByRole('dialog', { name: 'Load your own workflow' })).toBeVisible();
 });
 
 test('small conventions: Escape closes the checks from anywhere; a click outside closes a menu; a failed copy opens the preview', async ({
@@ -2939,7 +3153,7 @@ test('palette drag-and-drop: open canvas, start bar, and dropping onto a step ca
   page,
 }) => {
   await page.goto(baseUrl);
-  const palette = page.getByRole('navigation', { name: 'Patterns' });
+  const palette = page.getByRole('navigation', { name: 'Add a step' });
 
   // Dragging directly onto a step card highlights it ("Insert below") and inserts after it
   const source = palette.getByRole('button', { name: 'Outside check' });
@@ -3188,16 +3402,16 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
 
   const inspector = page.getByRole('complementary', { name: 'Step settings' });
 
-  // 1. Unusual options has its own locked identity (no Output morph dropdown) and clean Advanced -> Change step type
-  await placeFromPalette(page, 'Unusual options');
-  await expect(inspector.locator('.eyebrow')).toContainText('Unusual options');
+  // 1. Sample diverse ideas has its own locked identity (no Output morph dropdown) and clean Advanced -> Change step type
+  await placeFromPalette(page, 'Sample diverse ideas');
+  await expect(inspector.locator('.eyebrow')).toContainText('Sample diverse ideas');
   await expect(inspector.getByRole('combobox', { name: /^Output/ })).toHaveCount(0);
   await expect(inspector.getByLabel('How many')).toHaveValue('5');
   await expect(page.locator('.flow-card').first().locator('.flow-sym')).toHaveAttribute(
     'data-icon',
     'unusual',
   );
-  await expectCardPattern(page.locator('.flow-card').first(), 'Unusual options', {
+  await expectCardPattern(page.locator('.flow-card').first(), 'Sample diverse ideas', {
     actors: '1',
     config: '5 options',
     role: 'explore',
@@ -3218,8 +3432,8 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
   await expect(page.locator('.checks-chip')).not.toContainText('problem');
   await page.locator('.flow-card-main').first().click();
 
-  // 2. Split & map: Split into parts has upper-limit cap toggle; Work each apart offers item-list picker when 2+ inputs & Max items under Advanced
-  await placeFromPalette(page, 'Split & map');
+  // 2. Divide the work: Split into parts has upper-limit cap toggle; Work each apart offers item-list picker when 2+ inputs & Max items under Advanced
+  await placeFromPalette(page, 'Divide the work');
   await expect(inspector.locator('.eyebrow')).toContainText('Split into parts');
   await expectCardPattern(page.locator('.flow-card').nth(1), 'Split into parts', {
     actors: '1',
@@ -3327,7 +3541,7 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
   await expect(inspector.locator('.step-instructions')).toContainText('Return ACCEPT or REJECT');
   await expect(inspector.locator('.step-instructions')).not.toContainText('REVISE');
 
-  // 6. Advanced -> Change step type safely converts Unusual options -> Work alone AND Generate image -> Outside check with zero main-session bleed
+  // 6. Advanced -> Change step type safely converts Sample diverse ideas -> Work alone AND Generate image -> Outside check with zero main-session bleed
   await page.locator('.flow-card-main').first().click();
   await openAdvanced(page);
   await inspector.getByLabel('Change step type').selectOption('work-alone');
@@ -3368,13 +3582,13 @@ test('v3.0 components, compact Suggested next pills, trait-driven inspectors, Ch
   });
 });
 
-test('Phase B: VERIFY visible above the fold at 1024x768, 2-step Split & map with single Undo, and edge-derived boundary cues', async ({
+test('Phase B: VERIFY visible above the fold at 1024x768, 2-step Divide the work with single Undo, and edge-derived boundary cues', async ({
   page,
 }) => {
   // 1. At 1024x768, all 4 groups including VERIFY stay visible above the fold with zero text clipping
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto(baseUrl);
-  const palette = page.getByRole('navigation', { name: 'Patterns' });
+  const palette = page.getByRole('navigation', { name: 'Add a step' });
   const verifySection = palette.locator('.palette-group[data-role="verify"]');
   await expect(verifySection).toBeVisible();
   const verifyBox = await verifySection.boundingBox();
@@ -3398,7 +3612,7 @@ test('Phase B: VERIFY visible above the fold at 1024x768, 2-step Split & map wit
   await inspector.getByLabel(/1\. Generate premises/).uncheck();
   await expect(inspector.locator('.boundary-pill')).toHaveText('Receives winner only');
 
-  // 3. 2-step Split & map: 1-click on blank workflow adds both wired steps, opens Split into parts, and single Undo removes both
+  // 3. 2-step Divide the work: 1-click on blank workflow adds both wired steps, opens Split into parts, and single Undo removes both
   await chooseFromMenu(page, 'New blank workflow');
   await page.getByLabel('Workflow name').press('Escape');
   await palette.locator('.palette-btn[data-pattern="split-and-map"]').click();
@@ -3462,7 +3676,7 @@ test('M1/B2/B4/B5/B8/B9/M2/M4/M5 functional regressions: graph normalization, un
   await expect(inspector.getByLabel('Step name')).toHaveValue('Write the story');
   // Restore task via Undo
   await undoButton(page).click();
-  await expect(page.locator('.checks-chip')).toHaveText('Ready · ChatGPT (Paid)');
+  await expect(page.locator('.checks-chip')).toHaveText('Ready');
 
   // B6: Starter step with custom wording ("Generate premises") keeps its name across Change step type
   await page.locator('.flow-card-main', { hasText: 'Generate premises' }).click();
@@ -3596,7 +3810,7 @@ test('M1/B2/B4/B5/B8/B9/M2/M4/M5 functional regressions: graph normalization, un
 
   // 9. OpenRepoModal uses SVG CloseIcon and includes a working Cancel button
   const menu = await openMenu(page);
-  await menu.getByRole('button', { name: 'Open from GitHub or a file…' }).click();
+  await menu.getByRole('button', { name: 'Load your own…' }).click();
   const openModal = page.getByRole('dialog');
   await expect(openModal.getByRole('button', { name: 'Close' }).locator('svg')).toHaveCount(1);
   await openModal.getByRole('button', { name: 'Cancel' }).click();

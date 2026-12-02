@@ -1,6 +1,7 @@
 import { uniqueStepId, type AgentSystem, type WorkflowStep } from './schema.ts';
 import {
   analyzeGraph,
+  deleteStepMutation,
   duplicateStep,
   isCheckerOnlyInput,
   normalizeSystem,
@@ -42,7 +43,7 @@ export interface FlowEdge {
 
 /**
  * Short label for a retry connector. Open-ended exploration targets (`Work apart` without fixed
- * roles, `Unusual options`) ask for new directions ("Explore again"); all other targets send
+ * roles, `Sample diverse ideas`) ask for new directions ("Explore again"); all other targets send
  * work back for revisions ("Send back").
  */
 export function retryEdgeLabel(target: WorkflowStep, maxRetries: number): string {
@@ -298,7 +299,7 @@ export type InsertPosition =
   | { kind: 'branch'; siblingId: string };
 
 export interface ComponentInsertResult extends StepEditResult {
-  /** All step IDs added by this insertion in flow order (1 normally; 2 for Split & map). */
+  /** All step IDs added by this insertion in flow order (1 normally; 2 for Divide the work). */
   addedStepIds: string[];
 }
 
@@ -586,6 +587,186 @@ export function insertComponent(
   return { ...res, addedStepIds: [res.stepId] };
 }
 
+/** True when a position is defined by `stepId` itself, so moving the step there changes nothing. */
+function positionNamesStep(position: InsertPosition, stepId: string): boolean {
+  if (position.kind === 'after') return position.afterId === stepId;
+  if (position.kind === 'between') return position.fromId === stepId || position.toId === stepId;
+  if (position.kind === 'branch') return position.siblingId === stepId;
+  return false;
+}
+
+/** What a step reads and what loops back to it: enough to tell whether a move changed anything. */
+function wiringSignature(system: AgentSystem): string {
+  return JSON.stringify([
+    resolveOutputStep(system)?.id ?? null,
+    [...system.steps]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((step) => [
+        step.id,
+        step.inputs,
+        step.kind === 'check' ? (step.retry ?? null) : null,
+        step.kind === 'map' ? (step.listInput ?? null) : null,
+      ]),
+  ]);
+}
+
+/**
+ * Moves an existing step to `position`, keeping its name, wording and settings. The step is
+ * first taken out the way a delete takes it out (its readers read what it read), then wired in
+ * at the new place by the rules a new step follows there. It keeps the workflow inputs it read
+ * and takes its upstream steps from the new place. A retry loop survives when its target still
+ * feeds into the check; otherwise it is removed with a note, as any other edit would.
+ *
+ * Returns `undefined` when there is nothing to move or the drop leaves the wiring as it was.
+ */
+export function moveStep(
+  system: AgentSystem,
+  stepId: string,
+  position: InsertPosition,
+): StepEditResult | undefined {
+  const moving = system.steps.find((s) => s.id === stepId);
+  if (!moving || system.steps.length < 2 || positionNamesStep(position, stepId)) return undefined;
+
+  // A step that is already in the slot stays exactly as it is, extra inputs included: taking
+  // it out and wiring it back in by the slot's rule would quietly drop the other steps it reads.
+  const stepRefs = moving.inputs.filter((ref) => !ref.startsWith('$input:'));
+  if (
+    position.kind === 'after' &&
+    stepRefs.includes(position.afterId) &&
+    system.steps.every((s) => s.id === stepId || !s.inputs.includes(position.afterId))
+  ) {
+    return undefined;
+  }
+
+  const without = deleteStepMutation(system, stepId).system;
+  const rest = without.steps;
+  const find = (id: string) => rest.find((s) => s.id === id);
+  const ownInputs = moving.inputs.filter((ref) => ref.startsWith('$input:'));
+
+  /**
+   * The moved step, reading `upstream` where it read its upstream steps before, and still
+   * reading the workflow inputs it read. A step that read no step puts `upstream` first.
+   */
+  const placed = (upstream: string[]): WorkflowStep => {
+    const inputs: string[] = [];
+    const add = (ref: string) => {
+      if (!inputs.includes(ref)) inputs.push(ref);
+    };
+    if (moving.inputs.some((ref) => !ref.startsWith('$input:'))) {
+      let spliced = false;
+      for (const ref of moving.inputs) {
+        if (ref.startsWith('$input:')) add(ref);
+        else if (!spliced) {
+          upstream.forEach(add);
+          spliced = true;
+        }
+      }
+    } else {
+      upstream.forEach(add);
+      ownInputs.forEach(add);
+    }
+    let next: WorkflowStep = { ...moving, inputs };
+    if (next.kind === 'map' && next.listInput && !inputs.includes(next.listInput)) {
+      // Its list came from a step it no longer reads: follow the one step it reads now.
+      const upstreamSteps = upstream.filter((ref) => !ref.startsWith('$input:'));
+      if (upstreamSteps.length === 1) next = { ...next, listInput: upstreamSteps[0] };
+    }
+    return next;
+  };
+  /** `reader`, reading the moved step where it read `fromId`. */
+  const rewired = (reader: WorkflowStep, fromId: string): WorkflowStep => {
+    const inputs = reader.inputs.map((ref) => (ref === fromId ? stepId : ref));
+    return reader.kind === 'map' && reader.listInput === fromId
+      ? { ...reader, inputs, listInput: stepId }
+      : { ...reader, inputs };
+  };
+
+  let steps: WorkflowStep[];
+  let outputStepId = without.outputStepId ?? resolveOutputStep(without)?.id;
+
+  if (position.kind === 'start') {
+    // Already the one first step: putting it first again must not rewire the steps after it.
+    const firstRowBefore = analyzeGraph(system).waves[0] ?? [];
+    if (firstRowBefore.length === 1 && firstRowBefore[0].id === stepId) return undefined;
+    const firstRow = new Set((analyzeGraph(without).waves[0] ?? []).map((s) => s.id));
+    const firstInput = system.inputs[0];
+    const step = placed(ownInputs.length === 0 && firstInput ? [`$input:${firstInput.id}`] : []);
+    steps = [
+      step,
+      ...rest.map((existing) =>
+        firstRow.has(existing.id) ? { ...existing, inputs: [stepId] } : existing,
+      ),
+    ];
+  } else if (position.kind === 'between') {
+    const { fromId, toId } = position;
+    if (!find(fromId) || !find(toId)?.inputs.includes(fromId)) return undefined;
+    steps = [];
+    for (const existing of rest) {
+      steps.push(existing.id === toId ? rewired(existing, fromId) : existing);
+      if (existing.id === fromId) steps.push(placed([fromId]));
+    }
+  } else if (position.kind === 'after') {
+    const { afterId } = position;
+    if (!find(afterId)) return undefined;
+    if (resolveOutputStep(without)?.id === afterId) outputStepId = stepId;
+    steps = [];
+    for (const existing of rest) {
+      steps.push(
+        existing.id !== afterId && existing.inputs.includes(afterId)
+          ? rewired(existing, afterId)
+          : existing,
+      );
+      if (existing.id === afterId) steps.push(placed([afterId]));
+    }
+  } else if (position.kind === 'branch') {
+    const sibling = find(position.siblingId);
+    if (!sibling) return undefined;
+    steps = [];
+    for (const existing of rest) {
+      steps.push(existing);
+      if (existing.id === sibling.id) steps.push(placed([...sibling.inputs]));
+    }
+  } else {
+    const upstream = openEndAppendTargets(without, resolveComponent(moving).id);
+    // Already the last step, reading what the end slot would give it.
+    if (
+      resolveOutputStep(system)?.id === stepId &&
+      upstream.length > 0 &&
+      upstream.every((ref) => stepRefs.includes(ref))
+    ) {
+      return undefined;
+    }
+    const firstInput = system.inputs[0];
+    const step = placed(
+      upstream.length > 0
+        ? upstream
+        : ownInputs.length === 0 && firstInput
+          ? [`$input:${firstInput.id}`]
+          : [],
+    );
+    steps = [...rest, step];
+    outputStepId = stepId;
+  }
+
+  // Taking the step out dropped every retry loop that sent work back to it. Put those back
+  // and let the invariants decide: a loop whose target no longer feeds its check is removed.
+  const retriesToStep = new Map(
+    system.steps.flatMap((s) =>
+      s.kind === 'check' && s.retry?.targetStepId === stepId ? [[s.id, s.retry] as const] : [],
+    ),
+  );
+  steps = steps.map((s) => {
+    const retry = retriesToStep.get(s.id);
+    return retry && s.kind === 'check' && !s.retry ? { ...s, retry } : s;
+  });
+
+  // Everything but the wiring comes from the workflow as it was, so the moved step keeps its
+  // example output and the output name follows the result once, from before to after.
+  const normalized = normalizeSystem(system, { ...system, steps, outputStepId });
+  if (wiringSignature(normalized.system) === wiringSignature(system)) return undefined;
+  return { system: normalized.system, stepId, notes: normalized.notes };
+}
+
 /** What adding a step changed, for the line that says so and the marks that show it. */
 export interface PlacementNote {
   /** One or two plain sentences: what was added and where, and whether the result moved. */
@@ -605,6 +786,7 @@ export function describePlacement(
   after: AgentSystem,
   stepId: string,
   addedStepIds: string[] = [stepId],
+  verb: 'Added' | 'Moved' = 'Added',
 ): PlacementNote {
   const step = after.steps.find((s) => s.id === stepId);
   if (!step) return { message: '', changedEdges: [], outputMoved: false };
@@ -654,8 +836,30 @@ export function describePlacement(
     : '';
 
   return {
-    message: `Added ${label}${where}.${outputSentence}`,
+    message: `${verb} ${label}${where}.${outputSentence}`,
     changedEdges,
     outputMoved,
   };
+}
+
+/**
+ * Describes a step that was just moved, by comparing the workflow before and after. When the
+ * moved step used to produce the final output, the line names the step that produces it now.
+ */
+export function describeMove(
+  before: AgentSystem,
+  after: AgentSystem,
+  stepId: string,
+): PlacementNote {
+  const note = describePlacement(before, after, stepId, [stepId], 'Moved');
+  const outputBefore = resolveOutputStep(before)?.id;
+  const outputAfter = resolveOutputStep(after);
+  if (outputBefore === stepId && outputAfter && outputAfter.id !== stepId) {
+    return {
+      ...note,
+      message: `${note.message} ${outputAfter.name} now produces the final output.`,
+      outputMoved: true,
+    };
+  }
+  return note;
 }

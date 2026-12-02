@@ -21,7 +21,9 @@ import {
   flowLayout,
   flowOutput,
   isCheckerOnlyInput,
+  moveStep,
   type FlowEdge,
+  type InsertPosition,
 } from '../core/flow.ts';
 import {
   COMPONENT_ROLES,
@@ -35,7 +37,7 @@ import {
   type RailItemId,
   type StepPatternMeta,
 } from '../core/components.ts';
-import { estimateCalls } from '../core/platforms.ts';
+import { estimateCalls, PLACEHOLDER_WORDING } from '../core/platforms.ts';
 import type { Diagnostic } from '../core/diagnostics.ts';
 import { alsoStepNote } from './ChecksChip.tsx';
 import {
@@ -76,6 +78,8 @@ const ORANGE = '#a65d00';
 
 /** Carried by a rail item dragged from the palette onto a slot in the flow. */
 export const STEP_DRAG_TYPE = 'application/x-agent-systems-step';
+/** A step card that is being dragged to another slot in the flow. Carries the step's id. */
+export const STEP_MOVE_TYPE = 'application/x-agent-systems-move';
 
 /** Keys of the input and output nodes among the measured cards. */
 const INPUT_NODE = '$inputs';
@@ -271,6 +275,7 @@ export function Flow({
   onInsertAfter,
   onBranch,
   onAppend,
+  onMove,
   onDuplicate,
   onDelete,
 }: {
@@ -307,6 +312,8 @@ export function Flow({
   onInsertAfter?: (itemId: RailItemId, afterId: string) => void;
   onBranch?: (itemId: RailItemId, siblingId: string) => void;
   onAppend?: (itemId: RailItemId) => void;
+  /** A step card was dragged to another slot. Left out where the flow is read-only. */
+  onMove?: (stepId: string, position: InsertPosition) => void;
   onDuplicate?: (id: string) => void;
   onDelete?: (id: string) => void;
 }) {
@@ -324,6 +331,10 @@ export function Flow({
   const [geometry, setGeometry] = useState<Geometry>({ width: 0, height: 0, cards: {} });
   const [menu, setMenu] = useState<OpenMenu | undefined>();
   const [dropKey, setDropKey] = useState('');
+  /** The step whose card is being dragged to another slot. */
+  const [movingId, setMovingId] = useState('');
+  // With one step there is nowhere else for it to go.
+  const canMove = Boolean(onMove) && system.steps.length > 1;
   // Set when a held item is placed from the keyboard, so focus follows it to its new card.
   const focusPlaced = useRef(false);
 
@@ -537,6 +548,28 @@ export function Flow({
     return roundedPath(points);
   }, [geometry, output, layout, gutterOffset, laneStep, rowGap]);
 
+  const positionOf = (target: InsertTarget): InsertPosition => {
+    if (target === 'start') return { kind: 'start' };
+    if (target === 'end') return { kind: 'end' };
+    if ('afterId' in target) return { kind: 'after', afterId: target.afterId };
+    if ('branchOfId' in target) return { kind: 'branch', siblingId: target.branchOfId };
+    return { kind: 'between', fromId: target.fromId, toId: target.toId };
+  };
+
+  /**
+   * True for a slot where dropping the step being moved would leave the workflow as it is: the
+   * slots around the step itself, the end for the last step, and so on. Those slots are not
+   * offered while it is in the air.
+   */
+  const moveChangesNothing = (target: InsertTarget): boolean =>
+    Boolean(movingId) && moveStep(system, movingId, positionOf(target)) === undefined;
+
+  const endDrag = () => {
+    setDropKey('');
+    setMovingId('');
+    delete document.body.dataset.dragStep;
+  };
+
   const place = (target: InsertTarget, itemId: RailItemId) => {
     if (target === 'start') onPrepend?.(itemId);
     else if (target === 'end') onAppend?.(itemId);
@@ -585,10 +618,14 @@ export function Flow({
   }, [menu, graph.finalRowSinks.length, graph.sinks.length]);
 
   const dropSlot = (key: string, target: InsertTarget) => ({
+    'data-no-move': moveChangesNothing(target) ? '' : undefined,
     onDragOver: (event: DragEvent<HTMLElement>) => {
-      if (!event.dataTransfer.types.includes(STEP_DRAG_TYPE)) return;
+      const types = event.dataTransfer.types;
+      const moving = types.includes(STEP_MOVE_TYPE);
+      if (!moving && !types.includes(STEP_DRAG_TYPE)) return;
+      if (moving && (!onMove || moveChangesNothing(target))) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
+      event.dataTransfer.dropEffect = moving ? 'move' : 'copy';
       if (dropKey !== key) setDropKey(key);
     },
     onDragLeave: (event: DragEvent<HTMLElement>) => {
@@ -596,9 +633,14 @@ export function Flow({
       setDropKey((current) => (current === key ? '' : current));
     },
     onDrop: (event: DragEvent<HTMLElement>) => {
+      const movedId = event.dataTransfer.getData(STEP_MOVE_TYPE);
       const itemId = resolveRailItemId(event.dataTransfer.getData(STEP_DRAG_TYPE));
-      setDropKey('');
-      delete document.body.dataset.dragStep;
+      endDrag();
+      if (movedId) {
+        event.preventDefault();
+        onMove?.(movedId, positionOf(target));
+        return;
+      }
       if (!itemId) return;
       event.preventDefault();
       place(target, itemId);
@@ -891,6 +933,8 @@ export function Flow({
                 (d) => d.code !== 'unconsumed-output',
               );
               const finding = topDiagnostic(cardDiagnostics);
+              // A step nobody has written yet shows its default instructions as a placeholder.
+              const isUnwritten = cardDiagnostics.some((d) => d.code === PLACEHOLDER_WORDING);
               const alsoNote = alsoStepNote(alsoDiagnosticsByStep[id] ?? []);
               const selected = selectedId === id;
               const patternMeta = stepPatternSummary(step);
@@ -911,11 +955,27 @@ export function Flow({
                     (step.kind === 'check' ? ' kind-check' : '') +
                     (selected ? ' selected' : '') +
                     (flash?.stepIds.includes(id) ? ' flash' : '') +
-                    (dropKey === `after:${id}` ? ' drop-after' : '')
+                    (dropKey === `after:${id}` ? ' drop-after' : '') +
+                    (movingId === id ? ' is-moving' : '')
                   }
                   data-step-id={id}
                   data-role={comp.role}
                   {...dropSlot(`after:${id}`, { afterId: id })}
+                  // A card can be dragged to any slot in the flow, where it keeps its settings.
+                  draggable={canMove}
+                  onDragStart={
+                    canMove
+                      ? (event) => {
+                          event.dataTransfer.setData(STEP_MOVE_TYPE, id);
+                          event.dataTransfer.effectAllowed = 'move';
+                          // Reveals the same drop zones a step type from the palette gets.
+                          document.body.dataset.dragStep = `move:${id}`;
+                          setMenu(undefined);
+                          setMovingId(id);
+                        }
+                      : undefined
+                  }
+                  onDragEnd={canMove ? endDrag : undefined}
                 >
                   <button
                     type="button"
@@ -953,7 +1013,7 @@ export function Flow({
                         <span className="flow-name">{step.name}</span>
                         {outputId === id && <span className="flow-out">Final output</span>}
                       </span>
-                      <span className="flow-task">
+                      <span className={'flow-task' + (isUnwritten ? ' is-default' : '')}>
                         <InlineMarkdown
                           text={flattenMarkdown(
                             step.kind === 'check' ? step.criterion || step.task || '' : step.task,

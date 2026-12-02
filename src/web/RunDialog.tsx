@@ -18,7 +18,7 @@ import {
 import { buildWorkflowPromptUrl, type PromptUrlStyle } from '../core/github.ts';
 import { Dialog } from './Dialog.tsx';
 import { downloadText } from './download.ts';
-import { CloseIcon } from './icons.tsx';
+import { CloseIcon, WarningIcon } from './icons.tsx';
 import { plural } from './text.ts';
 
 /** A workflow that is on GitHub exactly as it is open here, so a short link can stand for it. */
@@ -472,6 +472,13 @@ export function RunDialog({
         )
       )}
 
+      {profile.setupStep && validationErrors.length === 0 && platformBlockers.length === 0 && (
+        <p className="run-setup" role="note">
+          <WarningIcon size={18} />
+          <strong>{profile.setupStep.before}</strong>
+        </p>
+      )}
+
       <div className="run-actions">
         <button
           type="button"
@@ -518,7 +525,13 @@ export function RunDialog({
                 </span>
               ))}
             </li>
-            {profile.setupNote && <li>{profile.setupNote}</li>}
+            {profile.setupStep ? (
+              <li>
+                <strong>{profile.setupStep.step}</strong>
+              </li>
+            ) : (
+              profile.setupNote && <li>{profile.setupNote}</li>
+            )}
             <li>
               {pending.some((input) => input.required !== false)
                 ? 'Paste the prompt and include the required inputs in the same message before sending.'

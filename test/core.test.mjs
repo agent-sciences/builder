@@ -40,6 +40,7 @@ import {
   decodeShareFragment,
   deleteStep,
   deleteStepMutation,
+  describeMove,
   describePlacement,
   diagnoseSystem,
   duplicateStep,
@@ -70,6 +71,7 @@ import {
   matchedComparison,
   matchesRecipeExactly,
   mergeRepoIndex,
+  moveStep,
   newBlankSystem,
   nextWorkflowInput,
   normalizeSystem,
@@ -906,8 +908,8 @@ describe('platforms, warnings, and prompt compilation', () => {
     assert.equal(findings[0].stepId, added.stepId);
     assert.equal(findings[0].severity, 'warning');
     assert.equal(findings[0].code, 'placeholder-wording');
-    assert.equal(findings[0].short, 'Still has placeholder wording');
-    assert.match(findings[0].message, /^"Work apart" still has the placeholder wording/);
+    assert.equal(findings[0].short, 'Needs configuration');
+    assert.match(findings[0].message, /^"Work apart" still has its default instructions/);
 
     // It is about the author's work, not about a platform: the platform's own assessment (which
     // the CLI and the published README read) leaves it out, and the author's view adds it first
@@ -1167,7 +1169,7 @@ describe('GitHub bundles, ZIP builder, and rate-limit-safe loader', () => {
     assert.ok(bundle.svg.includes('fill: #F8F1EB;'));
     assert.ok(!bundle.svg.includes('<script'));
     assert.ok(!/href\s*=\s*["']https?:\/\//i.test(bundle.svg));
-    assert.ok(bundle.svg.includes('>1. Unusual options</text>'));
+    assert.ok(bundle.svg.includes('>1. Sample diverse ideas</text>'));
     assert.ok(bundle.svg.includes('>Passes winner only</text>'));
     assert.ok(bundle.svg.lastIndexOf('Winning sketch') > bundle.svg.lastIndexOf('class="card"'));
     const matches = [
@@ -2405,7 +2407,7 @@ describe('Phase B unified Layer-1 Component Registry, safe conversion, and bound
   });
 
   it('converts components safely via convertStepToComponent without zombie states or validation errors', () => {
-    // 1. Untouched Unusual options -> Work alone resets default name/task and strips itemCount
+    // 1. Untouched Sample diverse ideas -> Work alone resets default name/task and strips itemCount
     const unusualWf = insertComponent(newBlankSystem('Convert'), 'unusual-options', {
       kind: 'end',
     }).system;
@@ -2523,7 +2525,7 @@ describe('Phase B unified Layer-1 Component Registry, safe conversion, and bound
 
   it('suggests context-aware next components based on the preceding step artifact', () => {
     const story = findStarter('write-a-story');
-    // After Unusual options (competing candidates) -> Choose, Ask me, Work together
+    // After Sample diverse ideas (competing candidates) -> Choose, Ask me, Work together
     assert.deepEqual(
       suggestedRailItemsFor(story.steps[0]).map((p) => p.id),
       ['choose', 'ask-me', 'work-together'],
@@ -2561,7 +2563,208 @@ describe('Phase B unified Layer-1 Component Registry, safe conversion, and bound
     );
   });
 
-  it('inserts 2-step Split & map cleanly at blank, start, end, after, and between positions', () => {
+  it('moves an existing step to another slot, keeping its settings and repairing the wiring', () => {
+    // A -> B -> C -> D, each with wording of its own
+    let line = newBlankSystem('Line');
+    for (const name of ['A', 'B', 'C', 'D']) {
+      const added = appendStep(line, 'work-alone');
+      line = {
+        ...added.system,
+        steps: added.system.steps.map((s) =>
+          s.id === added.stepId
+            ? { ...s, name, task: `Do ${name}.`, outputLabel: `${name} out` }
+            : s,
+        ),
+      };
+    }
+    const [a, b, c, d] = line.steps.map((s) => s.id);
+    const inputsOf = (system, id) => system.steps.find((s) => s.id === id)?.inputs;
+    const firstInput = `$input:${line.inputs[0].id}`;
+
+    // Between A and B: A -> C -> B -> D. The step is the same step, with the same wording
+    const between = moveStep(line, c, { kind: 'between', fromId: a, toId: b });
+    assert.ok(between);
+    assert.equal(between.stepId, c);
+    assert.deepEqual(validateSystem(between.system), []);
+    assert.deepEqual(inputsOf(between.system, c), [a]);
+    assert.deepEqual(inputsOf(between.system, b), [c]);
+    assert.deepEqual(inputsOf(between.system, d), [b]);
+    assert.equal(between.system.steps.length, 4);
+    assert.deepEqual(
+      between.system.steps.find((s) => s.id === c),
+      { ...line.steps.find((s) => s.id === c), inputs: [a] },
+    );
+    assert.equal(resolveOutputStep(between.system)?.id, d);
+    assert.equal(describeMove(line, between.system, c).message, 'Moved C after A.');
+
+    // To the start: C -> A -> B -> D, and C reads the workflow input a first step reads
+    const start = moveStep(line, c, { kind: 'start' });
+    assert.ok(start);
+    assert.deepEqual(validateSystem(start.system), []);
+    assert.deepEqual(inputsOf(start.system, c), [firstInput]);
+    assert.deepEqual(inputsOf(start.system, a), [c]);
+    assert.deepEqual(inputsOf(start.system, d), [b]);
+    assert.equal(describeMove(line, start.system, c).message, 'Moved C at the start.');
+
+    // To the end: A -> B -> D -> C, and C now produces the final output
+    const end = moveStep(line, c, { kind: 'end' });
+    assert.ok(end);
+    assert.deepEqual(validateSystem(end.system), []);
+    assert.deepEqual(inputsOf(end.system, d), [b]);
+    assert.deepEqual(inputsOf(end.system, c), [d]);
+    assert.equal(resolveOutputStep(end.system)?.id, c);
+    assert.equal(
+      describeMove(line, end.system, c).message,
+      'Moved C after D. It now produces the final output.',
+    );
+
+    // After another step: A moves to after C, so B takes A's place at the start
+    const after = moveStep(line, a, { kind: 'after', afterId: c });
+    assert.ok(after);
+    assert.deepEqual(validateSystem(after.system), []);
+    assert.deepEqual(inputsOf(after.system, b), [firstInput]);
+    assert.deepEqual(inputsOf(after.system, a), [c, firstInput]);
+    assert.deepEqual(inputsOf(after.system, d), [a]);
+
+    // Beside another step: D becomes a branch that reads what B reads; C is the result again
+    const branch = moveStep(line, d, { kind: 'branch', siblingId: b });
+    assert.ok(branch);
+    assert.deepEqual(validateSystem(branch.system), []);
+    assert.deepEqual(inputsOf(branch.system, d), [a]);
+    assert.equal(resolveOutputStep(branch.system)?.id, c);
+    assert.equal(
+      describeMove(line, branch.system, d).message,
+      'Moved D after A. C now produces the final output.',
+    );
+
+    // A drop that would leave the wiring as it is changes nothing, and says so by returning nothing
+    for (const position of [
+      { kind: 'after', afterId: b },
+      { kind: 'after', afterId: c },
+      { kind: 'between', fromId: b, toId: c },
+      { kind: 'between', fromId: c, toId: d },
+      { kind: 'between', fromId: b, toId: d },
+      { kind: 'branch', siblingId: c },
+      { kind: 'after', afterId: 'no-such-step' },
+    ]) {
+      assert.equal(moveStep(line, c, position), undefined, JSON.stringify(position));
+    }
+    assert.equal(moveStep(line, d, { kind: 'end' }), undefined);
+    assert.equal(moveStep(line, a, { kind: 'start' }), undefined);
+    assert.equal(moveStep(line, 'no-such-step', { kind: 'end' }), undefined);
+    const one = appendStep(newBlankSystem('One'), 'work-alone');
+    assert.equal(moveStep(one.system, one.stepId, { kind: 'end' }), undefined);
+  });
+
+  it('a moved step keeps the workflow inputs it read, its example output, and any retry loop that still makes sense', () => {
+    // Write a story: premises -> select -> write (also reads Topic) -> edit (reads select too)
+    const story = findStarter('write-a-story');
+    assert.ok(story);
+    const inputsOf = (system, id) => system.steps.find((s) => s.id === id)?.inputs;
+    const moved = moveStep(story, 'write', { kind: 'end' });
+    assert.ok(moved);
+    assert.deepEqual(validateSystem(moved.system), []);
+    // "Write the story" still reads Topic, in the place it read it, and now follows the editor
+    assert.deepEqual(inputsOf(moved.system, 'write'), ['$input:topic', 'edit']);
+    assert.deepEqual(inputsOf(moved.system, 'edit'), ['select']);
+    assert.equal(resolveOutputStep(moved.system)?.id, 'write');
+    // The workflow's output name followed the result, once
+    assert.equal(story.outputName, 'Finished story');
+    assert.equal(moved.system.outputName, 'Draft');
+    // Nothing recorded for the step is lost: an output recorded for it is still there
+    assert.deepEqual(moved.system.exampleRun, story.exampleRun);
+    const recorded = {
+      ...story,
+      exampleRun: { ...story.exampleRun, stepOutputs: { write: 'A recorded draft.' } },
+    };
+    assert.equal(
+      moveStep(recorded, 'write', { kind: 'end' })?.system.exampleRun?.stepOutputs?.write,
+      'A recorded draft.',
+    );
+
+    // A step that is already in a slot stays exactly as it is. "Edit the story" reads the
+    // chosen premise as well as the draft; dropping it where it already is must not cost it that
+    assert.deepEqual(inputsOf(story, 'edit'), ['select', 'write']);
+    assert.equal(moveStep(story, 'edit', { kind: 'end' }), undefined);
+    assert.equal(moveStep(story, 'edit', { kind: 'after', afterId: 'write' }), undefined);
+    // …while a real move follows the slot's rule: straight after the choice, ahead of the draft
+    const earlier = moveStep(story, 'edit', { kind: 'after', afterId: 'select' });
+    assert.ok(earlier);
+    assert.deepEqual(validateSystem(earlier.system), []);
+    assert.deepEqual(inputsOf(earlier.system, 'edit'), ['select']);
+    assert.deepEqual(inputsOf(earlier.system, 'write'), ['$input:topic', 'edit']);
+
+    // The first step dropped on the first slot is not a move, and rewires nothing
+    assert.equal(moveStep(story, 'premises', { kind: 'start' }), undefined);
+    const prover = findStarter('prover');
+    assert.ok(prover);
+    assert.equal(moveStep(prover, 'explore', { kind: 'start' }), undefined);
+    assert.equal(moveStep(prover, 'judge', { kind: 'end' }), undefined);
+
+    // The prover: explore -> prove -> judge, and judge sends work back to explore.
+    // Moving the step between them keeps the loop: explore still feeds the judge
+    const retry = prover.steps.find((s) => s.id === 'judge')?.retry;
+    assert.equal(retry?.targetStepId, 'explore');
+    const proveLast = moveStep(prover, 'prove', { kind: 'end' });
+    assert.ok(proveLast);
+    assert.deepEqual(validateSystem(proveLast.system), []);
+    assert.deepEqual(proveLast.notes, []);
+    assert.deepEqual(proveLast.system.steps.find((s) => s.id === 'judge')?.retry, retry);
+
+    // Moving the loop's target below the check makes the loop impossible; it goes, with a note
+    const exploreLast = moveStep(prover, 'explore', { kind: 'end' });
+    assert.ok(exploreLast);
+    assert.deepEqual(validateSystem(exploreLast.system), []);
+    assert.equal(exploreLast.system.steps.find((s) => s.id === 'judge')?.retry, undefined);
+    assert.deepEqual(exploreLast.notes, [
+      'Removed retry loop on Judge because Explore no longer feeds into it.',
+    ]);
+
+    // Moving the target while it stays upstream of the check keeps the loop pointed at it
+    const exploreAfterStart = moveStep(prover, 'prove', { kind: 'start' });
+    assert.ok(exploreAfterStart);
+    assert.deepEqual(validateSystem(exploreAfterStart.system), []);
+    assert.deepEqual(exploreAfterStart.system.steps.find((s) => s.id === 'judge')?.retry, retry);
+    assert.deepEqual(exploreAfterStart.notes, []);
+
+    // Every starter, every step, every kind of slot: the result is always a valid workflow
+    // with the same steps, each still itself apart from its wiring
+    for (const starter of ALL_STARTERS) {
+      for (const step of starter.steps) {
+        const others = starter.steps.filter((s) => s.id !== step.id);
+        const positions = [
+          { kind: 'start' },
+          { kind: 'end' },
+          ...others.map((s) => ({ kind: 'after', afterId: s.id })),
+          ...others.map((s) => ({ kind: 'branch', siblingId: s.id })),
+          ...others.flatMap((to) =>
+            to.inputs
+              .filter((ref) => !ref.startsWith('$input:') && ref !== step.id)
+              .map((fromId) => ({ kind: 'between', fromId, toId: to.id })),
+          ),
+        ];
+        for (const position of positions) {
+          const result = moveStep(starter, step.id, position);
+          if (!result) continue;
+          const where = `${starter.id}: ${step.id} -> ${JSON.stringify(position)}`;
+          assert.deepEqual(validateSystem(result.system), [], where);
+          assert.deepEqual(
+            result.system.steps.map((s) => s.id).sort(),
+            starter.steps.map((s) => s.id).sort(),
+            where,
+          );
+          const strip = ({ inputs: _inputs, retry: _retry, listInput: _list, ...rest }) => rest;
+          for (const before of starter.steps) {
+            const now = result.system.steps.find((s) => s.id === before.id);
+            assert.deepEqual(strip(now), strip(before), where);
+          }
+          assert.equal(analyzeGraph(result.system).cycles.length, 0, where);
+        }
+      }
+    }
+  });
+
+  it('inserts 2-step Divide the work cleanly at blank, start, end, after, and between positions', () => {
     // Blank workflow: 1-click auto-places both wired steps, selects Split into parts, output is Map
     const blank = newBlankSystem('Batch review');
     const atBlank = insertComponent(blank, 'split-and-map', { kind: 'end' });

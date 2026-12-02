@@ -767,6 +767,16 @@ dialog.modal-wide {
   max-width: 480px;
   min-width: 160px;
 }
+/* A card that can be dragged to another slot, and the one in the air. */
+.flow-card[draggable='true'] .flow-card-main {
+  cursor: grab;
+}
+.flow-card[draggable='true'] .flow-card-main:active {
+  cursor: grabbing;
+}
+.flow-card.is-moving {
+  opacity: 0.45;
+}
 .flow-card:hover:not(.selected) {
   border-color: var(--role-border, #a5b8af);
   box-shadow:
@@ -904,6 +914,11 @@ dialog.modal-wide {
 .flow-task code {
   font-size: 0.9em;
   padding: 0 3px;
+}
+/* Default instructions nobody has replaced yet read as a placeholder, not as the step's task. */
+.flow-task.is-default {
+  font-style: italic;
+  color: #7c8a85;
 }
 .flow-chips {
   display: flex;
@@ -1335,8 +1350,18 @@ body[data-drag-step] .flow-card-actions,
 }
 .brand {
   display: inline-flex;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 0;
   text-decoration: none;
+}
+/* The tool's name, where a reader looks for it first. */
+.brand-name {
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  white-space: nowrap;
 }
 .title-area {
   position: relative;
@@ -1344,6 +1369,9 @@ body[data-drag-step] .flow-card-actions,
   align-items: center;
   gap: 4px;
   min-width: 0;
+  margin-left: 6px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
 }
 .title-heading {
   display: flex;
@@ -1351,19 +1379,27 @@ body[data-drag-step] .flow-card-actions,
   margin: 0;
   font: inherit;
 }
+/* The open workflow, drawn as the dropdown it is: a bordered control with its label inside and a
+   chevron, like the platform choice at the other end of the bar. */
 .title-switch {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  align-items: baseline;
+  gap: 7px;
   min-width: 0;
-  padding: 4px 8px;
-  border-color: transparent;
-  background: transparent;
+  padding: 4px 9px 4px 10px;
   font-family: var(--display);
-  font-size: 1.22rem;
+  font-size: 1.16rem;
   font-weight: 600;
   line-height: 1.25;
   color: var(--ink);
+}
+/* The picker's label sits outside its box, set like "Run on" at the other end of the bar. */
+.title-label {
+  flex-shrink: 0;
+  margin-right: 3px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: nowrap;
 }
 .title-text {
   overflow: hidden;
@@ -1372,7 +1408,13 @@ body[data-drag-step] .flow-card-actions,
 }
 .title-switch .icon {
   flex-shrink: 0;
-  color: var(--muted);
+  align-self: center;
+  color: var(--ink);
+}
+.bar-open {
+  flex-shrink: 0;
+  margin-left: 2px;
+  padding: 6px 10px;
 }
 .title-input {
   width: min(360px, 56vw);
@@ -1442,6 +1484,24 @@ body[data-drag-step] .flow-card-actions,
   padding: 7px 16px;
 }
 
+/* Where the workflow will run: a labelled select, so it reads as a choice. */
+.bar-platform {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.bar-platform select {
+  width: auto;
+  padding: 6px 8px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+}
 /* The checks chip states whether the workflow is ready on the chosen platform. */
 .checks-chip {
   display: inline-flex;
@@ -1493,10 +1553,19 @@ body[data-drag-step] .flow-card-actions,
   box-shadow: 0 12px 30px rgba(21, 46, 43, 0.18);
   font-size: 0.84rem;
 }
-.checks-panel > .section-row {
-  align-items: flex-end;
+.checks-panel:focus {
+  outline: none;
 }
+.checks-panel > .section-row {
+  align-items: center;
+}
+.checks-title {
+  flex: 1;
+  font-size: 0.86rem;
+}
+/* The panel's own platform choice is for a phone, where the one in the bar is not on screen. */
 .checks-platform {
+  display: none;
   flex: 1;
 }
 .checks-runs {
@@ -1551,8 +1620,9 @@ body[data-drag-step] .flow-card-actions,
   flex-direction: column;
   gap: 1px;
 }
-.menu-list + .menu-list,
-.menu-actions,
+.menu-list ~ .menu-list,
+.menu-list ~ .menu-actions,
+.menu-actions ~ .menu-list,
 .menu-foot {
   padding-top: 6px;
   border-top: 1px solid #e6ece9;
@@ -1713,6 +1783,29 @@ body[data-drag-step] .flow-card-actions,
   max-height: calc(8lh + 20px);
   resize: vertical;
 }
+/* What has to be done in the chat app before sending. It sits on the copy button so it is read
+   before the prompt leaves the page. */
+.run-setup {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--orange-bg);
+  border: 1px solid #e4c096;
+  color: #6b3d04;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.run-setup .icon {
+  margin-top: 1px;
+  color: var(--orange);
+}
+.run-setup strong {
+  display: block;
+  color: #4d2c03;
+}
 .run-what {
   margin: -6px 0 0;
   font-size: 0.82rem;
@@ -1769,6 +1862,26 @@ body[data-drag-step] .flow-card-actions,
     right: min(340px, 92vw);
   }
 }
+@media (max-width: 1279px) {
+  /* The tool's name and the Load button give way before anything the user is working with:
+     the mark still links home, and "Load your own…" is the first item in the title menu. */
+  .brand-name,
+  .bar-open {
+    display: none;
+  }
+  .title-area {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+@media (max-width: 1100px) {
+  /* Next the two small labels, so the workflow's name keeps its room. */
+  .title-label,
+  .bar-platform > span {
+    display: none;
+  }
+}
 @media (max-width: 860px) {
   /* Below laptop widths, Undo, redo and Reset move into the title menu. */
   .bar-history,
@@ -1793,6 +1906,7 @@ body[data-drag-step] .flow-card-actions,
   .bar-rename,
   .bar-share,
   .bar-spacer,
+  .bar-platform,
   .checks-chip {
     display: none;
   }
@@ -1802,6 +1916,16 @@ body[data-drag-step] .flow-card-actions,
   }
   .title-switch {
     font-size: 1.1rem;
+  }
+  .title-label,
+  .checks-title {
+    display: none;
+  }
+  .checks-platform {
+    display: flex;
+  }
+  .checks-panel > .section-row {
+    align-items: flex-end;
   }
   .title-menu {
     width: min(340px, calc(100vw - 20px));
@@ -1879,9 +2003,9 @@ body[data-drag-step] .flow-card-actions,
 }
 .palette-title {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--ink);
 }
 .palette-hint {
   font-size: 0.72rem;
@@ -2229,6 +2353,12 @@ body[data-drag-step] .flow-insert,
 }
 body[data-drag-step] .flow-insert::after {
   content: 'Drop here';
+}
+/* A step being moved is not offered the slots that would put it back where it is. */
+body[data-drag-step] .flow-insert[data-no-move],
+body[data-drag-step] .flow-drop-pill[data-no-move] {
+  visibility: hidden;
+  pointer-events: none;
 }
 .flow.is-placing .flow-insert::after {
   content: 'Place here';

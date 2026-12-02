@@ -4,7 +4,7 @@ Agent Systems Studio is a static-first, zero-backend browser studio and pure-Typ
 
 1. **Run in chat:** Supply task inputs, select a target platform (`chatgpt-paid`, `claude-paid`, `free-single-chat`, `claude-code`, `codex`), and copy either a complete self-contained prompt or a 3-line GitHub URL prompt.
 2. **Share via GitHub:** Compile any workflow into a standalone 3-file folder (`README.md`, `diagram.svg`, `system.json`)—either at a repository root or inside a multi-workflow catalog (`index.json` + root `README.md`)—and load arbitrary public repositories directly from `raw.githubusercontent.com`.
-3. **Build with 10 organizational building blocks over a 7-primitive kernel:** Compose **Explore** (`Unusual options`, `Work apart`), **Develop** (`Work alone`, `Split & map`, `Work together`), **Converge** (`Choose`, `Combine`, `Ask me`), and **Verify** (`Outside check`, `Test a counterexample`) in a top-to-bottom flow. Every step lowers cleanly to the 7 orthogonal `schemaVersion: 3` kernel primitives (`single`, `parallel`, `map`, `team`, `choose`, `human`, `check`), with trait-driven Inspectors, warnings checked against one chosen platform (plus any others the author asks for), and honest staged single-chat fallback.
+3. **Build with 10 organizational building blocks over a 7-primitive kernel:** Compose **Explore** (`Sample diverse ideas`, `Work apart`), **Develop** (`Work alone`, `Divide the work`, `Work together`), **Converge** (`Choose`, `Combine`, `Ask me`), and **Verify** (`Outside check`, `Test a counterexample`) in a top-to-bottom flow. Every step lowers cleanly to the 7 orthogonal `schemaVersion: 3` kernel primitives (`single`, `parallel`, `map`, `team`, `choose`, `human`, `check`), with trait-driven Inspectors, warnings checked against one chosen platform (plus any others the author asks for), and honest staged single-chat fallback.
 
 ## Module boundaries
 
@@ -14,7 +14,7 @@ src/core/                  Pure TypeScript, zero React/DOM dependencies
 ├── graph.ts               Single canonical DAG engine (analyzeGraph: topo order, settled waves, sinks, reachability, retrySubgraph), edge-derived boundary queries, pure structural mutations, and interactive-only normalizeSystem
 ├── components.ts          Unified Layer-1 Component Registry (10 rail blocks, 11 component definitions, strict 1-to-1 resolveComponent & stepIconKind, actorMeta / formatMeta / stepPatternSummary, safe convertStepToComponent, recipes, placeholder detection, and context-aware suggestions)
 ├── diagnostics.ts         Unified Diagnostic pipeline (diagnoseSystem, validateSystem, parseSystemJson, and human-readable validation/author/platform diagnostics)
-├── flow.ts                Top-to-bottom flow layout (rows, gutter lanes, input/output nodes), insertComponent (including 2-step Split & map, Branch, and multi-sink convergence), and describePlacement
+├── flow.ts                Top-to-bottom flow layout (rows, gutter lanes, input/output nodes), insertComponent (including 2-step Divide the work, Branch, and multi-sink convergence), and describePlacement
 ├── platforms.ts           5 target platform profiles, call estimation, 3-tier findings, and author placeholder findings
 ├── compile.ts             Complete prompt compiler, per-step preview, 3-line prompt & README spec
 ├── diagram.ts             Dark-mode-safe standalone SVG renderer with mini-topology icons (no scripts/external fonts)

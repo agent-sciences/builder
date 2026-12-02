@@ -12,7 +12,14 @@ import {
   type RepoIndex,
 } from '../core/schema.ts';
 import { analyzeGraph, deleteStepMutation, duplicateStep } from '../core/graph.ts';
-import { describePlacement, insertComponent, type ComponentInsertResult } from '../core/flow.ts';
+import {
+  describeMove,
+  describePlacement,
+  insertComponent,
+  moveStep,
+  type ComponentInsertResult,
+  type InsertPosition,
+} from '../core/flow.ts';
 import { findRailItem, resolveRailItemId, type RailItemId } from '../core/components.ts';
 import { PLATFORMS, type PlatformId } from '../core/platforms.ts';
 import { decodeShareFragment, diagnoseSystem } from '../core/diagnostics.ts';
@@ -93,6 +100,15 @@ type Placement = {
 };
 
 /** How long the marks on a newly added step and its connectors stay. */
+/** The tool's name, shown beside its mark. The essay and the published READMEs use the same one. */
+const PRODUCT_NAME = 'Agent Systems Studio';
+
+/**
+ * Dragging a step card to another slot. It is built and covered by tests (`moveStep` in the
+ * core, the drop zones in Flow), and switched off for now: set this to true to bring it back.
+ */
+const STEP_DRAG_ENABLED: boolean = false;
+
 const PLACEMENT_FLASH_MS = 1500;
 /** How long the line that says what was added stays, unless dismissed or overtaken first. */
 const PLACEMENT_NOTE_MS = 10_000;
@@ -760,6 +776,32 @@ export function App() {
     commitPlacement(insertComponent(getCurrentSystem(), itemId, { kind: 'branch', siblingId }));
 
   /**
+   * A step card dragged to another slot. The step keeps its settings; the line that follows
+   * says where it went, what now produces the final output if that changed, and any retry
+   * loop the move made impossible. One Undo puts it back.
+   */
+  const moveStepTo = (stepId: string, position: InsertPosition) => {
+    const before = getCurrentSystem();
+    const moved = moveStep(before, stepId, position);
+    if (!moved) return;
+    const committed = commitEdit(moved.system, { suppressNotes: true });
+    const note = describeMove(before, committed.system, stepId);
+    const repairs = [...new Set([...(moved.notes ?? []), ...committed.notes])];
+    setHeld(undefined);
+    setPlacement({
+      stepIds: [stepId],
+      ...note,
+      message: [note.message, ...repairs].join(' '),
+    });
+    setFlashing(true);
+    requestAnimationFrame(() => {
+      document
+        .querySelector(`.flow-card[data-step-id="${CSS.escape(stepId)}"]`)
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+  };
+
+  /**
    * From the palette: a click picks the item up, and a click on a slot in the flow then
    * places it (see Flow's slots). A second click on the same row puts it back; a click on
    * another row swaps what is held. A workflow with no steps has only one place a step can
@@ -983,18 +1025,15 @@ export function App() {
   return (
     <div className="studio-shell">
       <header className="studio-header">
-        <a
-          className="brand"
-          href="./"
-          aria-label="Agent Systems Studio"
-          title="Agent Systems Studio"
-        >
+        <a className="brand" href="./" aria-label={PRODUCT_NAME} title={PRODUCT_NAME}>
           <span className="brand-mark" aria-hidden="true">
             A
           </span>
+          <span className="brand-name">{PRODUCT_NAME}</span>
         </a>
 
         <div className="title-area">
+          <span className="title-label">System</span>
           {renameDraft === null ? (
             <>
               <h1 className="title-heading">
@@ -1037,6 +1076,14 @@ export function App() {
                   <PencilIcon />
                 </button>
               )}
+              <button
+                type="button"
+                className="bar-open"
+                title="Load a workflow from GitHub or a file"
+                onClick={() => setOpenRepoOpen(true)}
+              >
+                Load your own…
+              </button>
             </>
           ) : (
             <input
@@ -1333,6 +1380,7 @@ export function App() {
                 onInsertAfter={insertItemAfterStep}
                 onBranch={branchItemFromStep}
                 onAppend={addItem}
+                onMove={STEP_DRAG_ENABLED ? moveStepTo : undefined}
                 onDuplicate={duplicateSelectedStep}
                 onDelete={removeStep}
               />

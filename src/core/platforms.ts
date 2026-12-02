@@ -19,9 +19,20 @@ export interface PlatformProfile {
   supportsSubagents: boolean;
   batchCap: number;
   quotaWarnCalls: number;
+  /** A tip listed with the platform's checks and, after copying, among the next steps. */
   setupNote?: string;
+  /**
+   * Something to do in the chat app before the prompt is sent. The Run dialog shows `before`
+   * above its copy button and `step` in the list of next steps.
+   */
+  setupStep?: { before: string; step: string };
   capabilities: Record<Capability, SupportLevel>;
 }
+
+const CHATGPT_WORK_MODE = {
+  before: 'In ChatGPT, Work mode gives best results',
+  step: 'Switch from Chat to Work mode.',
+};
 
 /** The platform assumed until the user says where they will run a workflow. */
 export const DEFAULT_PLATFORM: PlatformId = 'chatgpt-paid';
@@ -42,8 +53,8 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     supportsSubagents: true,
     batchCap: 4,
     quotaWarnCalls: 12,
-    setupNote:
-      'Switch the composer from Chat to Work to spawn real isolated subagents (even Work’s default model runs them). Chat mode—even at Extra High—runs a single-chat staged fallback.',
+    setupNote: `${CHATGPT_WORK_MODE.before}. Chat mode runs every step in one chat, with no separate agents.`,
+    setupStep: CHATGPT_WORK_MODE,
     capabilities: {
       'web-search': 'supported',
       'code-execution': 'supported',
@@ -426,8 +437,8 @@ export function placeholderFindings(
       stepId: step.id,
       severity: 'warning' as const,
       code: PLACEHOLDER_WORDING,
-      message: `"${step.name}" still has the placeholder wording it was added with. Say what it should do, or start from an example.`,
-      short: 'Still has placeholder wording',
+      message: `"${step.name}" still has its default instructions. Replace them with what this step should do, or start from an example.`,
+      short: 'Needs configuration',
     }));
 }
 

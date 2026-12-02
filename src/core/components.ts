@@ -3,11 +3,15 @@ import { isMainSessionStep, type AgentSystem, type StepKind, type WorkflowStep }
 export const COMPONENT_ROLES = ['explore', 'develop', 'converge', 'verify'] as const;
 export type ComponentRole = (typeof COMPONENT_ROLES)[number];
 
+/**
+ * The four groups, as headings in the rail and the step menus. Each says what it acts on, since
+ * the bare verbs ("Explore", "Develop") did not tell a first-time reader what the group holds.
+ */
 export const COMPONENT_ROLE_LABELS: Record<ComponentRole, string> = {
-  explore: 'Explore',
-  develop: 'Develop',
-  converge: 'Converge',
-  verify: 'Verify',
+  explore: 'Explore options',
+  develop: 'Develop the work',
+  converge: 'Converge on one',
+  verify: 'Verify the result',
 };
 
 export interface RoleColorTokens {
@@ -171,7 +175,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
   'unusual-options': {
     id: 'unusual-options',
     role: 'explore',
-    name: 'Unusual options',
+    name: 'Sample diverse ideas',
     principle: 'Escape mode collapse',
     retryBehavior: 'explore',
     railHelp: '1 agent · 5 uncommon ideas',
@@ -190,7 +194,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     create: (id, inputs) => ({
       id,
       kind: 'single',
-      name: 'Unusual options',
+      name: 'Sample diverse ideas',
       outputMode: 'unusual',
       itemCount: 5,
       task: 'Invent distinct, non-cliché options that differ in structure, mechanism, and core trade-off.',
@@ -717,7 +721,7 @@ export const COMPONENT_REGISTRY: Record<ComponentId, ComponentDef> = {
     railHelp: 'Merge all · keep tensions',
     shortHelp: 'One fresh agent merges all upstream outputs while keeping disagreements visible',
     useWhen:
-      'Use after Work apart or Split & map to integrate all reports into one coherent result without averaging away genuine tensions.',
+      'Use after Work apart or Divide the work to integrate all reports into one coherent result without averaging away genuine tensions.',
     kind: 'single',
     icon: 'synthesize',
     taskLabel: 'How should this agent combine the upstream outputs?',
@@ -1052,10 +1056,10 @@ function componentToRailItem(id: ComponentId): RailItem {
 export const SPLIT_AND_MAP_ITEM: RailItem = {
   id: 'split-and-map',
   role: 'develop',
-  name: 'Split & map',
-  railHelp: 'Split parts → 1 per part',
+  name: 'Divide the work',
+  railHelp: 'Split it · 1 agent per part',
   useWhen:
-    'Drops two wired steps: break work into parts, then give each part its own isolated agent.',
+    'Adds two connected steps: the first splits the work into parts, the second gives each part its own agent.',
   kind: 'map',
   icon: 'split-map',
   motif: 'split-and-map',

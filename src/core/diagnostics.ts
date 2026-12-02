@@ -616,8 +616,8 @@ export function authorDiagnostics(system: AgentSystem): Diagnostic[] {
         severity: 'warning',
         scope,
         code: PLACEHOLDER_WORDING,
-        message: `"${label}" still has the placeholder wording it was added with. Say what it should do, or start from an example.`,
-        short: 'Still has placeholder wording',
+        message: `"${label}" still has its default instructions. Replace them with what this step should do, or start from an example.`,
+        short: 'Needs configuration',
       });
     }
 
@@ -657,7 +657,7 @@ export function authorDiagnostics(system: AgentSystem): Diagnostic[] {
           severity: 'info',
           scope,
           code: 'unfed-map',
-          message: `"${label}" works best after Split into parts, Unusual options, or a list input.`,
+          message: `"${label}" works best after Split into parts, Sample diverse ideas, or a list input.`,
           short: 'No upstream list producer',
         });
       }

@@ -118,9 +118,10 @@ export type MenuTools = {
 };
 
 /**
- * The menu behind the workflow title: every workflow the user can switch to (a loaded
- * repository, the starters, their own drafts), then the file actions. It replaces a permanent
- * sidebar, which is where switching files sits in most editors.
+ * The menu behind the workflow title: opening a workflow of your own or starting a blank one,
+ * then every workflow the user can switch to (a loaded repository, the starters, their own
+ * drafts), then the open workflow's details. It replaces a permanent sidebar, which is where
+ * switching files sits in most editors.
  */
 export function TitleMenu({
   catalog,
@@ -260,7 +261,7 @@ export function TitleMenu({
             <span className={`menu-tool-status sev-${tools.checks.severity}`}>
               <ChecksIcon severity={tools.checks.severity} />
             </span>
-            {tools.checks.text}
+            {tools.checks.full}
             {tools.checks.also && ` · ${tools.checks.also.text}`}
           </button>
           <div className="menu-tool-row">
@@ -300,6 +301,17 @@ export function TitleMenu({
         </div>
       )}
 
+      <div className="menu-actions">
+        <button type="button" className="menu-item" onClick={choose(onOpen)}>
+          <span className="menu-item-mark" />
+          <span className="menu-item-name">Load your own…</span>
+        </button>
+        <button type="button" className="menu-item" onClick={choose(onBlank)}>
+          <span className="menu-item-mark" />
+          <span className="menu-item-name">New blank workflow</span>
+        </button>
+      </div>
+
       {repositoryWorkflows &&
         repositoryWorkflows.index.workflows.length > 0 &&
         list(
@@ -333,22 +345,14 @@ export function TitleMenu({
         </div>
       )}
 
-      <div className="menu-actions">
-        <button type="button" className="menu-item" onClick={choose(onBlank)}>
-          <span className="menu-item-mark" />
-          <span className="menu-item-name">New blank workflow</span>
-        </button>
-        <button type="button" className="menu-item" onClick={choose(onOpen)}>
-          <span className="menu-item-mark" />
-          <span className="menu-item-name">Open from GitHub or a file…</span>
-        </button>
-        {onDetails && (
+      {onDetails && (
+        <div className="menu-actions">
           <button type="button" className="menu-item" onClick={choose(onDetails)}>
             <span className="menu-item-mark" />
             <span className="menu-item-name">Workflow details</span>
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="menu-foot">
         {essayUrl && <a href={essayUrl}>Read the essay</a>}

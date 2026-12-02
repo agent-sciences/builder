@@ -20,9 +20,19 @@ export type ChecksSeverity = 'idle' | 'hard' | 'warning' | 'ok';
 /** What the chip adds when a platform the author also checks has problems. */
 export type AlsoNote = { severity: 'hard' | 'warning'; text: string };
 
-export type ChecksState = { severity: ChecksSeverity; text: string; also?: AlsoNote };
+/**
+ * `text` is what the chip says. `full` adds the platform, for the title menu on a phone, where
+ * the chip and the platform choice beside it are not on screen.
+ */
+export type ChecksState = { severity: ChecksSeverity; text: string; full: string; also?: AlsoNote };
 
 const isProblem = (d: Diagnostic) => d.severity !== 'info';
+
+/**
+ * The heading over the other platforms. It is read as a sentence with each box under it, so it
+ * says what ticking one does: the problems that platform would have are listed too.
+ */
+const ALSO_CHECK_HEADING = 'Also show problems on';
 
 /**
  * One short phrase for the problems on the other platforms an author checks, so they are in
@@ -47,24 +57,24 @@ export function alsoChecksNote(also: AlsoPlatformDiagnostics[]): AlsoNote | unde
 }
 
 /**
- * What the chip says. Problems that stop the workflow come first; otherwise it names the
- * platform the user chose, so the choice is in view the whole time they build. Problems on
- * the other platforms an author checks ride along as a second phrase and never change the
- * first: the chip still answers "will it run where I said I would run it?".
+ * What the chip says: whether the workflow will run on the platform chosen in the control
+ * beside it. The chip is a status and nothing else, so it does not repeat the platform's name
+ * unless the sentence needs it. Problems that stop the workflow come first. Problems on the
+ * other platforms an author checks ride along as a second phrase and never change the first:
+ * the chip still answers "will it run where I said I would run it?".
  */
 export function checksState(system: AgentSystem, diagnostics: DiagnosticsResult): ChecksState {
   const name = PLATFORMS[diagnostics.primaryPlatform].shortName;
   // Not "Add a step": on a chip with a caret that reads as a menu of steps to add.
-  if (system.steps.length === 0) return { severity: 'idle', text: 'Not ready' };
+  if (system.steps.length === 0) return { severity: 'idle', text: 'Not ready', full: 'Not ready' };
   if (diagnostics.validationErrors.length > 0) {
-    return {
-      severity: 'hard',
-      text: `${plural(diagnostics.validationErrors.length, 'problem')} to fix`,
-    };
+    const text = `${plural(diagnostics.validationErrors.length, 'problem')} to fix`;
+    return { severity: 'hard', text, full: text };
   }
   const note = alsoChecksNote(diagnostics.also);
   if (diagnostics.errors.length > 0) {
-    return { severity: 'hard', text: `Won’t run on ${name}`, also: note };
+    const text = `Won’t run on ${name}`;
+    return { severity: 'hard', text, full: text, also: note };
   }
   if (diagnostics.warnings.length > 0) {
     // When every warning is a step still to be written, the chip says that, since it is the
@@ -72,11 +82,11 @@ export function checksState(system: AgentSystem, diagnostics: DiagnosticsResult)
     const unwritten = diagnostics.warnings.filter((d) => d.code === PLACEHOLDER_WORDING).length;
     const text =
       unwritten === diagnostics.warnings.length
-        ? `${plural(unwritten, 'step')} ${unwritten === 1 ? 'needs' : 'need'} wording`
+        ? `${plural(unwritten, 'step')} ${unwritten === 1 ? 'needs' : 'need'} configuration`
         : plural(diagnostics.warnings.length, 'warning');
-    return { severity: 'warning', text: `${text} · ${name}`, also: note };
+    return { severity: 'warning', text, full: `${text} · ${name}`, also: note };
   }
-  return { severity: 'ok', text: `Ready · ${name}`, also: note };
+  return { severity: 'ok', text: 'Ready', full: `Ready · ${name}`, also: note };
 }
 
 /**
@@ -202,10 +212,11 @@ function DiagnosticList({
 }
 
 /**
- * The one platform & diagnostics control. The chip in the top bar states whether the workflow is
- * ready on the chosen platform; its panel holds the platform choice, every validation/author/
- * platform diagnostic (with clickable jump links to the relevant step or input), other platforms
- * to check before sharing, and the estimate of agent runs.
+ * The platform choice and its checks. In the top bar, a labelled select says where the workflow
+ * will run and the chip beside it states whether it is ready there. The chip's panel holds every
+ * validation/author/platform diagnostic (with clickable jump links to the relevant step or
+ * input), the estimate of agent runs, and other platforms to check. On a phone neither control
+ * is in the bar, so the panel, opened from the title menu, carries the platform choice itself.
  */
 export function ChecksChip({
   system,
@@ -249,10 +260,18 @@ export function ChecksChip({
   useEffect(() => {
     if (!open) return;
     const node = panelRef.current;
-    node?.querySelector<HTMLElement>('select')?.focus({ preventScroll: true });
+    // The panel's own platform choice is on screen only on a phone; elsewhere the panel takes
+    // focus itself, so Escape and Tab start from it.
+    const select = node?.querySelector<HTMLElement>('select');
+    if (select && select.offsetParent !== null) select.focus({ preventScroll: true });
+    else node?.focus({ preventScroll: true });
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
-      if (node && !node.contains(target) && !target.closest('.checks-chip, .title-alert')) {
+      if (
+        node &&
+        !node.contains(target) &&
+        !target.closest('.checks-chip, .title-alert, .bar-platform')
+      ) {
         onOpenChange(false);
       }
     };
@@ -276,8 +295,23 @@ export function ChecksChip({
     document.querySelector<HTMLElement>('.title-switch')?.focus();
   };
 
+  const platformOptions = PLATFORM_ORDER.map((id) => (
+    <option key={id} value={id}>
+      {PLATFORMS[id].shortName}
+    </option>
+  ));
+
   return (
     <>
+      <label className="bar-platform">
+        <span>Run on</span>
+        <select
+          value={platform}
+          onChange={(event) => onPlatformChange(event.target.value as PlatformId)}
+        >
+          {platformOptions}
+        </select>
+      </label>
       <button
         ref={chipRef}
         type="button"
@@ -302,6 +336,7 @@ export function ChecksChip({
           className="checks-panel"
           role="dialog"
           aria-label="Platform checks"
+          tabIndex={-1}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               event.stopPropagation();
@@ -310,17 +345,14 @@ export function ChecksChip({
           }}
         >
           <div className="section-row">
+            <strong className="checks-title">Checks</strong>
             <label className="field checks-platform">
               <span>Where will you run this?</span>
               <select
                 value={platform}
                 onChange={(event) => onPlatformChange(event.target.value as PlatformId)}
               >
-                {PLATFORM_ORDER.map((id) => (
-                  <option key={id} value={id}>
-                    {PLATFORMS[id].shortName}
-                  </option>
-                ))}
+                {platformOptions}
               </select>
             </label>
             <button
@@ -375,8 +407,8 @@ export function ChecksChip({
             </p>
           )}
 
-          <div className="checks-also" role="group" aria-label="Also check before sharing">
-            <div className="checks-also-title">Also check before sharing</div>
+          <div className="checks-also" role="group" aria-label={ALSO_CHECK_HEADING}>
+            <div className="checks-also-title">{ALSO_CHECK_HEADING}</div>
             {PLATFORM_ORDER.filter((id) => id !== platform).map((id) => {
               const check = diagnostics.also.find((c) => c.platformId === id);
               const count = check ? check.diagnostics.filter(isProblem).length : 0;
