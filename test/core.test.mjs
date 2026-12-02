@@ -1686,13 +1686,7 @@ describe('palette inserts, the input node, and examples', () => {
       // Minutes were recorded with this exact workflow before chat attachment intake was added.
       const recordedWorkflow = structuredClone(starter);
       if (starter.id === 'prepare-meeting-minutes') delete recordedWorkflow.inputs[0].source;
-      // The image run was recorded when the last step drew the final image at random with code.
-      // An independent verifier picks it now, so that run is shown as from an earlier version.
-      const recordedRevision =
-        starter.id === 'create-an-image'
-          ? '89737468070e'
-          : systemRevision(recordedWorkflow).slice(0, 12);
-      assert.equal(starter.exampleRun?.revision, recordedRevision);
+      assert.equal(starter.exampleRun?.revision, systemRevision(recordedWorkflow).slice(0, 12));
       assert.ok(starter.exampleRun?.model, `${starter.id} exampleRun should record model`);
       assert.equal(matchedComparison(starter.exampleRun)?.model, starter.exampleRun.model);
       assert.deepEqual(
