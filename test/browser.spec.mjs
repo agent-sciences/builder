@@ -764,7 +764,7 @@ test('phone: a step’s settings open as a sheet, the title menu holds what left
 }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto(`${baseUrl}/?system=create-an-image`);
-  await expect(page.locator('.flow-card')).toHaveCount(8);
+  await expect(page.locator('.flow-card')).toHaveCount(9);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
@@ -1347,20 +1347,20 @@ test('one platform control: the chip states readiness, and its panel holds the c
     'Codex',
   ]);
   await expect(panel).toContainText('may hit rate limits on ChatGPT (Paid)');
-  await expect(panel).toContainText('About 14 agent runs.');
+  await expect(panel).toContainText('About 15 agent runs.');
 
   // Saying you are on Claude turns the chip into a blocker and marks the step in plain words
   await platform.selectOption('claude-paid');
   await expect(chip).toHaveText('Won’t run on Claude (Paid)');
-  await expect(
-    page.locator('.flow-card', { hasText: 'Sample 3, render and pick one at random' }),
-  ).toContainText('Needs image generation, which Claude (Paid) can’t do');
+  await expect(page.locator('.flow-card', { hasText: 'Sample 3 and render' })).toContainText(
+    'Needs image generation, which Claude (Paid) can’t do',
+  );
 
   // Each finding links to its step
   await expect(panel).toContainText('does not support image generation');
-  await panel.getByRole('button', { name: 'Sample 3, render and pick one at random' }).click();
+  await panel.getByRole('button', { name: 'Sample 3 and render' }).click();
   await expect(panel).toHaveCount(0);
-  await expect(page.getByLabel('Step name')).toHaveValue('Sample 3, render and pick one at random');
+  await expect(page.getByLabel('Step name')).toHaveValue('Sample 3 and render');
 
   // Back on ChatGPT the workflow has its rate-limit warning. Other platforms can be checked too, with each
   // result beside its box. The chip keeps its own answer and names their problems beside it
@@ -1386,7 +1386,7 @@ test('one platform control: the chip states readiness, and its panel holds the c
 
   // The step they concern says so on its card, under nothing of its own on ChatGPT
   const imageCard = page.locator('.flow-card', {
-    hasText: 'Sample 3, render and pick one at random',
+    hasText: 'Sample 3 and render',
   });
   await expect(imageCard.locator('.flow-finding')).toHaveText(
     'Won’t run on Claude (Paid) or Codex',

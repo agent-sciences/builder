@@ -674,6 +674,7 @@ describe('schema, starters, and share fragments', () => {
           ['novelty-2', 'expand-3'],
           ['novelty-3', null],
           ['render'],
+          ['verify'],
         ]);
       } else {
         assert.deepEqual(starterLayout.slots, starterLayout.rows);
@@ -1585,8 +1586,8 @@ describe('palette inserts, the input node, and examples', () => {
   it('lays out the result as one end node fed by the output step', () => {
     const image = findStarter('create-an-image');
     assert.deepEqual(flowOutput(image, flowLayout(image)), {
-      name: 'Final image, its idea and the novelty list',
-      from: 'render',
+      name: 'Final image, its idea, the verifier’s scores and the novelty list',
+      from: 'verify',
       direct: true,
     });
 
@@ -1595,7 +1596,7 @@ describe('palette inserts, the input node, and examples', () => {
 
     const early = { ...image, outputStepId: 'novelty-1' };
     assert.deepEqual(flowOutput(early, flowLayout(early)), {
-      name: 'Final image, its idea and the novelty list',
+      name: 'Final image, its idea, the verifier’s scores and the novelty list',
       from: 'novelty-1',
       direct: false,
     });
@@ -1685,7 +1686,13 @@ describe('palette inserts, the input node, and examples', () => {
       // Minutes were recorded with this exact workflow before chat attachment intake was added.
       const recordedWorkflow = structuredClone(starter);
       if (starter.id === 'prepare-meeting-minutes') delete recordedWorkflow.inputs[0].source;
-      assert.equal(starter.exampleRun?.revision, systemRevision(recordedWorkflow).slice(0, 12));
+      // The image run was recorded when the last step drew the final image at random with code.
+      // An independent verifier picks it now, so that run is shown as from an earlier version.
+      const recordedRevision =
+        starter.id === 'create-an-image'
+          ? '89737468070e'
+          : systemRevision(recordedWorkflow).slice(0, 12);
+      assert.equal(starter.exampleRun?.revision, recordedRevision);
       assert.ok(starter.exampleRun?.model, `${starter.id} exampleRun should record model`);
       assert.equal(matchedComparison(starter.exampleRun)?.model, starter.exampleRun.model);
       assert.deepEqual(

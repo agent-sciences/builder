@@ -136,7 +136,7 @@ const createAnImage: AgentSystem = autoLayout({
   id: 'create-an-image',
   name: 'Create an image',
   description:
-    'Turns a concept into an image by building a list of novel ideas. One agent writes 5 options. For 3 iterations, 3 options are sampled at random with code: from those 5 at first, then from the new options of the iteration before. One agent for each sampled option writes 5 counterfactual options, and a novelty agent adds to the list only the ideas that are very new. Then 3 ideas are sampled from the list and rendered, and one of the three images is picked at random with code as the final image.',
+    'Turns a concept into an image by building a list of novel ideas. One agent writes 5 options. For 3 iterations, 3 options are sampled at random with code: from those 5 at first, then from the new options of the iteration before. One agent for each sampled option writes 5 counterfactual options, and a novelty agent adds to the list only the ideas that are very new. Then 3 ideas are sampled from the list and rendered. An independent verifier receives the 5 original options and the 3 rendered images, scores each image by what it adds beyond those options (new relationships, actions or interpretations), and picks the one with the most meaningful novelty as the final image.',
   inputs: [
     {
       id: 'concept',
@@ -146,8 +146,8 @@ const createAnImage: AgentSystem = autoLayout({
       required: true,
     },
   ],
-  outputName: 'Final image, its idea and the novelty list',
-  outputStepId: 'render',
+  outputName: 'Final image, its idea, the verifier’s scores and the novelty list',
+  outputStepId: 'verify',
   steps: [
     {
       id: 'seed',
@@ -220,14 +220,23 @@ const createAnImage: AgentSystem = autoLayout({
     },
     {
       id: 'render',
-      name: 'Sample 3, render and pick one at random',
+      name: 'Sample 3 and render',
       inputs: ['novelty-3'],
-      outputLabel: 'Final image',
+      outputLabel: '3 rendered images',
       capabilities: ['image-generation', 'code-execution'],
       executionContext: 'main-session',
       kind: 'single',
-      task: 'Sample 3 ideas from the final novelty list uniformly at random with code (for example Python’s `random.sample`), not by choosing and not by asking an agent. If you cannot run code, say so in the execution note. Generate one image for each sampled idea with your image generation tool, using the idea’s own words as the prompt and adding nothing. Show each image with its idea’s label and text. Generate each once: do not regenerate, retouch or re-prompt. Then pick one of the 3 images uniformly at random with code (for example `random.choice`), not by judging them: it is the final image. Show it again with its idea, and show the final novelty list with the 3 sampled ideas marked.',
+      task: 'Sample 3 ideas from the final novelty list uniformly at random with code (for example Python’s `random.sample`), not by choosing and not by asking an agent. If you cannot run code, say so in the execution note. Generate one image for each sampled idea with your image generation tool, using the idea’s own words as the prompt and adding nothing. Show each image with its idea’s label and text. Generate each once: do not regenerate, retouch or re-prompt. Then show the final novelty list with the 3 sampled ideas marked.',
       outputMode: 'single',
+    },
+    {
+      id: 'verify',
+      name: 'Verifier picks the final image',
+      inputs: ['seed', 'render'],
+      outputLabel: 'Final image',
+      kind: 'choose',
+      task: '**Coordinator:** give the verifier the 5 options from Step 1 and the 3 rendered images, each image with its label only, and nothing else: not the novelty list, not the ideas the images were rendered from, and no opinion of your own. If an image cannot be handed to a subagent, do this step in the main session from those two things alone, and say so in the execution note. **Verifier:** you are an independent verifier: you took no part in writing the ideas or rendering the images. You have the five seed ideas a search for pictures began with, and three images it produced. Look at each image itself and score it from 0 to 10 by what it adds beyond the seeds: a relationship, an action or an interpretation that none of the five seed ideas has. A change of style, palette, framing or detail to a seed idea adds nothing, and neither does how well an image is made. Give each image its score with one or two sentences naming what it adds. Then pick the image with the most meaningful novelty: it is the final image. Return its label, then the three scores with their reasons.',
+      keepCount: 1,
     },
   ],
   exampleRun: imageExample,
