@@ -1391,7 +1391,7 @@ test('one platform control: the chip states readiness, and its panel holds the c
   await expect(imageCard.locator('.flow-finding')).toHaveText(
     'Won’t run on Claude (Paid) or Codex',
   );
-  await expect(page.locator('.flow-finding')).toHaveCount(1);
+  await expect(page.locator('.flow-finding-also')).toHaveCount(1);
 
   // With one other platform failing, the chip names it
   await panel.getByRole('checkbox', { name: 'Codex' }).uncheck();
@@ -1421,7 +1421,7 @@ test('one platform control: the chip states readiness, and its panel holds the c
   await expect(panel).toBeVisible();
   await panel.getByRole('checkbox', { name: 'Claude (Paid)' }).uncheck();
   await expect(chipAlso).toHaveCount(0);
-  await expect(page.locator('.flow-finding')).toHaveCount(0);
+  await expect(page.locator('.flow-finding-also')).toHaveCount(0);
   await page.keyboard.press('Escape');
 
   // Rate-limit warnings count in the chip, and the setup tip is listed with them
@@ -1981,15 +1981,22 @@ test('palette: a step type can be dragged onto a between-step drop bar or onto t
   // Onto the end drop bar (between the last step and Output): the new step becomes the final output
   const endSlot = page.locator('[data-drop-slot="end"]');
   await expect(endSlot).toBeHidden();
-  const lastCard = await page.locator('.flow-card').last().boundingBox();
-  const outputNode = await page.locator('.flow-output').boundingBox();
-  const endX = lastCard.x + lastCard.width / 2;
-  const endY = (lastCard.y + lastCard.height + outputNode.y) / 2;
-  await palette.getByRole('button', { name: 'Outside check' }).hover();
+  await page.locator('.flow-output-row').scrollIntoViewIfNeeded();
+  const outsideCheck = palette.getByRole('button', { name: 'Outside check' });
+  await outsideCheck.hover();
+  const sourceBox = await outsideCheck.boundingBox();
   await page.mouse.down();
-  await page.mouse.move(endX, endY, { steps: 8 });
-  await page.mouse.move(endX + 1, endY + 1);
+  await page.mouse.move(
+    sourceBox.x + sourceBox.width / 2 + 12,
+    sourceBox.y + sourceBox.height / 2,
+    {
+      steps: 3,
+    },
+  );
   await expect(endSlot).toBeVisible();
+  await endSlot.hover();
+  const target = await endSlot.boundingBox();
+  await page.mouse.move(target.x + target.width / 2 + 1, target.y + target.height / 2 + 1);
   await expect(endSlot).toHaveClass(/drop-over/);
   await page.mouse.up();
 
