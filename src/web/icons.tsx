@@ -24,6 +24,24 @@ function Icon({ size = 16, children }: { size?: number; children: ReactNode }) {
 
 type IconProps = { size?: number };
 
+/**
+ * The Agent Sciences mark: three peaks, one over two. It is a filled shape on its own grid
+ * (566 by 495), drawn in the colour of the text around it; `width` is in CSS pixels.
+ */
+export const BrandMark = ({ width = 14 }: { width?: number }) => (
+  <svg
+    className="brand-glyph"
+    width={width}
+    height={(width * 495) / 566}
+    viewBox="0 0 566 495"
+    fill="currentColor"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M283 0l135 233h-79l-56-97-56 97h-79zM135 262l135 233h-79l-56-97-56 97H0zM431 262l135 233h-79l-56-97-56 97h-79z" />
+  </svg>
+);
+
 export const ChevronDownIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M4 6l4 4 4-4" />

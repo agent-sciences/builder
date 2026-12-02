@@ -2933,6 +2933,30 @@ test('top bar: the tool is named, the workflow picker is labelled "System", and 
   await page.goto(baseUrl);
   const bar = page.locator('.studio-header');
   await expect(bar.locator('.brand-name')).toHaveText('Agent Systems Studio');
+  // The logo is the Agent Sciences mark, white on a green tile, with no letter in it
+  const mark = bar.locator('.brand-mark');
+  await expect(mark).toHaveText('');
+  await expect(mark.locator('svg path')).toHaveCount(1);
+  expect(
+    await mark.evaluate((el) => [
+      getComputedStyle(el).backgroundColor,
+      getComputedStyle(el.querySelector('svg')).fill,
+    ]),
+  ).toEqual(['rgb(0, 77, 42)', 'rgb(255, 255, 255)']);
+  const [tile, glyph] = [await mark.boundingBox(), await mark.locator('svg').boundingBox()];
+  expect(Math.abs(tile.x + tile.width / 2 - (glyph.x + glyph.width / 2))).toBeLessThan(0.75);
+  expect(Math.abs(tile.y + tile.height / 2 - (glyph.y + glyph.height / 2))).toBeLessThan(0.75);
+  // The tab's icon is the same mark on the same tile, served beside the page
+  const icon = page.locator('link[rel="icon"]');
+  await expect(icon).toHaveAttribute('type', 'image/svg+xml');
+  const iconUrl = await icon.evaluate((el) => el.href);
+  expect(iconUrl).toBe(new URL('favicon.svg', baseUrl).href);
+  const iconFile = await page.request.get(iconUrl);
+  expect(iconFile.ok()).toBe(true);
+  expect(iconFile.headers()['content-type']).toContain('image/svg+xml');
+  const iconSvg = await iconFile.text();
+  expect(iconSvg).toContain('fill="#004d2a"');
+  expect(iconSvg).toContain('d="M283 0l135 233h-79l-56-97-56 97h-79z');
   // The open workflow is drawn as a control: bordered, with the name and a chevron inside. Its
   // label, "System", stands outside to the left, set like "Run on" at the other end of the bar
   const picker = bar.locator('.title-switch');

@@ -173,6 +173,7 @@ a {
   overflow: hidden;
 }
 
+/* The Agent Sciences mark, white on a green tile. */
 .brand-mark {
   width: 24px;
   height: 24px;
@@ -182,9 +183,6 @@ a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-family: var(--sans);
-  font-size: 0.8rem;
-  font-weight: 700;
 }
 
 .notice-bar {

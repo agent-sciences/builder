@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The Agent Sciences mark, white on the Studio's green tile. The mark is drawn a little
+       larger than in the top bar (22 of 32, not 18) so its three peaks hold up at 16px. -->
+  <rect width="32" height="32" rx="8" fill="#004d2a"/>
+  <path fill="#fff" transform="translate(5 6.38) scale(0.038869)" d="M283 0l135 233h-79l-56-97-56 97h-79zM135 262l135 233h-79l-56-97-56 97H0zM431 262l135 233h-79l-56-97-56 97h-79z"/>
+</svg>

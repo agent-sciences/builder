@@ -59,6 +59,7 @@ import { loadAlsoCheck, loadPlatform, saveAlsoCheck, savePlatform } from './pref
 import { ChecksChip, checksState } from './ChecksChip.tsx';
 import {
   BlockedIcon,
+  BrandMark,
   ChevronDownIcon,
   PencilIcon,
   PlayIcon,
@@ -1027,7 +1028,7 @@ export function App() {
       <header className="studio-header">
         <a className="brand" href="./" aria-label={PRODUCT_NAME} title={PRODUCT_NAME}>
           <span className="brand-mark" aria-hidden="true">
-            A
+            <BrandMark width={13.5} />
           </span>
           <span className="brand-name">{PRODUCT_NAME}</span>
         </a>
