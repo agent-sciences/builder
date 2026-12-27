@@ -1358,7 +1358,7 @@ export function App() {
                 outputSelected={!selectedId && sidePanel === 'output'}
                 diagnosticsByStep={diagnostics.byStep}
                 alsoDiagnosticsByStep={diagnostics.alsoByStep}
-                primarySupportsSubagents={PLATFORMS[platform].supportsSubagents}
+                primarySupportsSubagents={PLATFORMS[platform].supportsSubagents !== 'unsupported'}
                 heldItem={held?.itemId ?? ''}
                 heldFromKeyboard={held?.keyboard ?? false}
                 flash={

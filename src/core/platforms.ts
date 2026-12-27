@@ -8,17 +8,32 @@ import { analyzeGraph, resolveMapListInput } from './graph.ts';
 import { hasDefaultWording } from './components.ts';
 
 export type PlatformId =
-  'chatgpt-paid' | 'claude-paid' | 'free-single-chat' | 'claude-code' | 'codex';
+  | 'chatgpt-paid'
+  | 'claude-paid'
+  | 'free-single-chat'
+  | 'claude-code'
+  | 'codex'
+  | 'm365-cowork'
+  | 'm365-chat-tasks'
+  | 'm365-chat';
 
 export type SupportLevel = 'supported' | 'session-dependent' | 'unsupported';
+export type PromptMode = 'subagent' | 'single-chat' | 'coding-agent';
 
 export interface PlatformProfile {
   id: PlatformId;
   name: string;
   shortName: string;
-  supportsSubagents: boolean;
-  batchCap: number;
-  quotaWarnCalls: number;
+  promptMode: PromptMode;
+  supportsSubagents: SupportLevel;
+  batchCap?: number;
+  quotaWarnCalls?: number;
+  /** Target-specific instructions replacing the generic subagent orchestration notes. */
+  orchestrationNotes?: (stepCount: number) => string[];
+  /** Fallback instructions appended to the generic subagent orchestration notes. */
+  fallbackNote?: string;
+  /** Final-response style for targets without a staged shared-context fallback. */
+  closingStyle?: 'complete-subagent' | 'complete-delegated';
   /** A tip listed with the platform's checks and, after copying, among the next steps. */
   setupNote?: string;
   /**
@@ -43,6 +58,9 @@ export const PLATFORM_ORDER: PlatformId[] = [
   'free-single-chat',
   'claude-code',
   'codex',
+  'm365-cowork',
+  'm365-chat-tasks',
+  'm365-chat',
 ];
 
 export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
@@ -50,9 +68,12 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     id: 'chatgpt-paid',
     name: 'ChatGPT (Paid · Subagents)',
     shortName: 'ChatGPT (Paid)',
-    supportsSubagents: true,
+    promptMode: 'subagent',
+    supportsSubagents: 'supported',
     batchCap: 4,
     quotaWarnCalls: 12,
+    fallbackNote:
+      '- *ChatGPT note:* Use **Work** mode to spawn real isolated subagents. In **Chat** mode (or whenever subagents are unavailable), fall back to running stages sequentially under `### Stage N · <Artifact Name>` headings and state in a one-line note at the top of your reply that all stages ran in one shared chat context.',
     setupNote: `${CHATGPT_WORK_MODE.before}. Chat mode runs every step in one chat, with no separate agents.`,
     setupStep: CHATGPT_WORK_MODE,
     capabilities: {
@@ -67,9 +88,12 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     id: 'claude-paid',
     name: 'Claude (Paid · Subagents & Workflows)',
     shortName: 'Claude (Paid)',
-    supportsSubagents: true,
+    promptMode: 'subagent',
+    supportsSubagents: 'supported',
     batchCap: 6,
     quotaWarnCalls: 16,
+    fallbackNote:
+      '- *Claude Pro note:* If Dynamic Workflows are not enabled in `/config` (or subagents are unavailable in this session), fall back to running stages sequentially under `### Stage N · <Artifact Name>` headings and state at the top of your reply that all stages ran in one shared chat context.',
     setupNote:
       'On Claude Pro, enable Dynamic Workflows in /config if subagents do not launch automatically.',
     capabilities: {
@@ -84,7 +108,8 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     id: 'free-single-chat',
     name: 'Free / Single chat (Staged fallback)',
     shortName: 'Free / Single chat',
-    supportsSubagents: false,
+    promptMode: 'single-chat',
+    supportsSubagents: 'unsupported',
     batchCap: 1,
     quotaWarnCalls: 12,
     capabilities: {
@@ -99,7 +124,8 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     id: 'claude-code',
     name: 'Claude Code',
     shortName: 'Claude Code',
-    supportsSubagents: true,
+    promptMode: 'coding-agent',
+    supportsSubagents: 'supported',
     batchCap: 16,
     quotaWarnCalls: 30,
     capabilities: {
@@ -114,7 +140,8 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     id: 'codex',
     name: 'Codex (OpenAI)',
     shortName: 'Codex',
-    supportsSubagents: true,
+    promptMode: 'coding-agent',
+    supportsSubagents: 'supported',
     batchCap: 6,
     quotaWarnCalls: 20,
     capabilities: {
@@ -123,6 +150,83 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
       'image-generation': 'unsupported',
       'read-files': 'supported',
       'run-tests': 'supported',
+    },
+  },
+  'm365-cowork': {
+    id: 'm365-cowork',
+    name: 'Microsoft Copilot Cowork',
+    shortName: 'Microsoft Copilot Cowork',
+    promptMode: 'subagent',
+    supportsSubagents: 'supported',
+    closingStyle: 'complete-delegated',
+    orchestrationNotes: (stepCount) => [
+      `- Orchestrate this ${stepCount}-step workflow in **Microsoft Copilot Cowork** as a delegated task plan.`,
+      '- Create plan checkpoints before delegated work and after each step. Pause for user approval at each checkpoint and before sensitive actions, and resume only after approval. Map every human step to a plan checkpoint that pauses for user approval.',
+      '- Give each subagent only its listed allowed inputs verbatim. Never pass unselected options, raw brainstorming history, or coordinator commentary across step boundaries.',
+    ],
+    setupNote:
+      'Requires Microsoft 365 Copilot Premium and usage-based billing with a spending policy that includes Cowork. Select Cowork in Microsoft Copilot; Auto subagents are a Frontier capability.',
+    setupStep: {
+      before:
+        'Microsoft Copilot Cowork requires Microsoft 365 Copilot Premium and usage-based billing',
+      step: 'Select Cowork in Microsoft Copilot. Confirm your spending policy includes Cowork and Frontier access where required.',
+    },
+    capabilities: {
+      'web-search': 'supported',
+      'code-execution': 'session-dependent',
+      'image-generation': 'session-dependent',
+      'read-files': 'unsupported',
+      'run-tests': 'unsupported',
+    },
+  },
+  'm365-chat-tasks': {
+    id: 'm365-chat-tasks',
+    name: 'Microsoft Copilot Chat (Tasks)',
+    shortName: 'Microsoft Copilot Chat (Tasks)',
+    promptMode: 'subagent',
+    supportsSubagents: 'session-dependent',
+    orchestrationNotes: (stepCount) => [
+      `- Orchestrate this ${stepCount}-step workflow in **Microsoft Copilot Chat (Tasks)** using **Auto task coordination**.`,
+      '- Use subagents when available in this session: delegate each step to a fresh subagent receiving only its listed allowed inputs verbatim.',
+      '- Never pass unselected options, raw brainstorming history, or coordinator commentary across step boundaries.',
+      '- If subagents are unavailable, use the staged fallback: run stages sequentially under `### Stage N · <Artifact Name>` headings in one shared chat context, honoring each stage’s listed inputs.',
+      '- **Mandatory honesty disclosure:** If the staged fallback is used, begin your final reply with a one-line disclosure that all stages ran sequentially in one shared chat context (no isolated subagents).',
+    ],
+    setupNote:
+      'Requires a Microsoft Copilot license and Frontier enrollment for Auto task coordination. In Microsoft Copilot, select Chat and Auto.',
+    setupStep: {
+      before:
+        'Microsoft Copilot Chat (Tasks) requires a Microsoft Copilot license and Frontier enrollment',
+      step: 'In Microsoft Copilot, select Chat and Auto.',
+    },
+    capabilities: {
+      'web-search': 'supported',
+      'code-execution': 'session-dependent',
+      'image-generation': 'session-dependent',
+      'read-files': 'unsupported',
+      'run-tests': 'unsupported',
+    },
+  },
+  'm365-chat': {
+    id: 'm365-chat',
+    name: 'Paid Microsoft Copilot Chat',
+    shortName: 'Paid Microsoft Copilot Chat',
+    promptMode: 'subagent',
+    supportsSubagents: 'session-dependent',
+    orchestrationNotes: (stepCount) => [
+      `- Orchestrate this ${stepCount}-step workflow in **Paid Microsoft Copilot Chat** using fresh subagents when available, so each step sees only its listed allowed inputs verbatim.`,
+      '- Never pass unselected options, raw brainstorming history, or coordinator commentary across step boundaries.',
+      '- If subagents are unavailable, use the staged fallback: run stages sequentially under `### Stage N · <Artifact Name>` headings in one shared chat context, honoring each stage’s listed inputs.',
+      '- **Mandatory honesty disclosure:** If the staged fallback is used, begin your final reply with a one-line disclosure that all stages ran sequentially in one shared chat context (no isolated subagents).',
+    ],
+    setupNote:
+      'Paid Microsoft Copilot Chat. Subagent availability depends on the session; the prompt includes a staged shared-context fallback.',
+    capabilities: {
+      'web-search': 'supported',
+      'code-execution': 'session-dependent',
+      'image-generation': 'session-dependent',
+      'read-files': 'unsupported',
+      'run-tests': 'unsupported',
     },
   },
 };
@@ -302,7 +406,26 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
       });
     }
 
-    if (!profile.supportsSubagents) {
+    if (profile.supportsSubagents === 'session-dependent') {
+      if (
+        step.kind === 'parallel' ||
+        step.kind === 'map' ||
+        step.kind === 'team' ||
+        step.kind === 'check' ||
+        step.kind === 'choose'
+      ) {
+        findings.push({
+          platformId,
+          stepId: step.id,
+          severity: 'warning',
+          code: 'session-dependent-subagents',
+          message: `"${step.name}" uses subagents only when they are available in your active ${profile.shortName} session; otherwise follow the prompt’s staged shared-context fallback.`,
+          short: 'Subagents depend on your session; staged fallback may be needed',
+        });
+      }
+    }
+
+    if (profile.supportsSubagents === 'unsupported') {
       if (step.kind === 'parallel' || step.kind === 'map') {
         findings.push({
           platformId,
@@ -341,7 +464,11 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
         });
       }
     } else {
-      if (step.kind === 'parallel' && step.members > profile.batchCap) {
+      if (
+        profile.batchCap !== undefined &&
+        step.kind === 'parallel' &&
+        step.members > profile.batchCap
+      ) {
         findings.push({
           platformId,
           stepId: step.id,
@@ -351,7 +478,11 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
           short: `Runs in batches of ${profile.batchCap}`,
         });
       }
-      if (step.kind === 'map' && stepMaxCalls(step, system) > profile.batchCap) {
+      if (
+        profile.batchCap !== undefined &&
+        step.kind === 'map' &&
+        stepMaxCalls(step, system) > profile.batchCap
+      ) {
         const maxWorkers = stepMaxCalls(step, system);
         findings.push({
           platformId,
@@ -362,7 +493,11 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
           short: `Runs in batches of ${profile.batchCap}`,
         });
       }
-      if (step.kind === 'team' && step.members > profile.batchCap) {
+      if (
+        profile.batchCap !== undefined &&
+        step.kind === 'team' &&
+        step.members > profile.batchCap
+      ) {
         findings.push({
           platformId,
           stepId: step.id,
@@ -375,7 +510,7 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
     }
   }
 
-  if (profile.supportsSubagents) {
+  if (profile.supportsSubagents !== 'unsupported' && profile.batchCap !== undefined) {
     for (const wave of graph.waves) {
       const concurrent = wave.filter((s) => stepPeakConcurrency(s, system) > 0);
       if (concurrent.length <= 1) continue;
@@ -394,7 +529,11 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
     }
   }
 
-  if (profile.supportsSubagents && calls.maxCallsWithRetries > profile.quotaWarnCalls) {
+  if (
+    profile.supportsSubagents !== 'unsupported' &&
+    profile.quotaWarnCalls !== undefined &&
+    calls.maxCallsWithRetries > profile.quotaWarnCalls
+  ) {
     findings.push({
       platformId,
       stepId: 'system',
@@ -480,7 +619,14 @@ export function recommendPlatforms(system: AgentSystem): {
   best: PlatformId[];
   supportsFreeFallback: boolean;
 } {
-  const paidOrder: PlatformId[] = ['chatgpt-paid', 'claude-paid', 'claude-code', 'codex'];
+  const paidOrder: PlatformId[] = [
+    'm365-cowork',
+    'm365-chat-tasks',
+    'chatgpt-paid',
+    'claude-paid',
+    'claude-code',
+    'codex',
+  ];
   const best = paidOrder.filter(
     (id) => !assessPlatform(system, id).some((f) => f.severity === 'hard'),
   );

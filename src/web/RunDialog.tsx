@@ -42,6 +42,15 @@ const DESTINATIONS: Record<PlatformId, { links: ChatLink[]; open?: string }> = {
   },
   'claude-code': { links: [], open: 'Open Claude Code in your project folder.' },
   codex: { links: [], open: 'Open Codex in your project folder.' },
+  'm365-cowork': {
+    links: [{ label: 'Open Microsoft Copilot', href: 'https://copilot.cloud.microsoft/' }],
+  },
+  'm365-chat-tasks': {
+    links: [{ label: 'Open Microsoft Copilot', href: 'https://copilot.cloud.microsoft/' }],
+  },
+  'm365-chat': {
+    links: [{ label: 'Open Microsoft Copilot', href: 'https://copilot.cloud.microsoft/' }],
+  },
 };
 
 /** The 3-line prompt holds an input only if it is one line of at most 100 characters. */
