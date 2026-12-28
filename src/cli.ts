@@ -7,6 +7,7 @@ import {
   DEFAULT_STARTER_REF,
   DEFAULT_STARTER_REPO,
   PLATFORMS,
+  PLATFORM_ORDER,
   assessPlatform,
   buildGitHubBundle,
   buildMultiWorkflowRepo,
@@ -22,7 +23,7 @@ import {
 const help = `Agent Systems Studio CLI
 
   agent-systems validate SYSTEM.json
-  agent-systems prompt SYSTEM.json [--target chatgpt-paid|claude-paid|free-single-chat|claude-code|codex] [--inputs INPUTS.json] [--out FILE]
+  agent-systems prompt SYSTEM.json [--target ${PLATFORM_ORDER.join('|')}] [--inputs INPUTS.json] [--out FILE]
   agent-systems svg SYSTEM.json [--out diagram.svg]
   agent-systems build-github SYSTEM.json --repo OWNER/REPO [--subdir FOLDER] [--ref main] [--prompt-url raw|tree] --out DIR
   agent-systems build-repo --repo OWNER/REPO [--ref main] [--prompt-url raw|tree] --out DIR
@@ -116,7 +117,7 @@ export async function main(args = process.argv.slice(2)) {
   if (command === 'prompt') {
     const targetId = (values.target ?? 'chatgpt-paid') as PlatformId;
     if (!PLATFORMS[targetId]) {
-      throw new Error(`Unknown target "${targetId}". Use ${Object.keys(PLATFORMS).join(', ')}.`);
+      throw new Error(`Unknown target "${targetId}". Use ${PLATFORM_ORDER.join(', ')}.`);
     }
     const inputs = values.inputs
       ? (JSON.parse(await readFile(resolve(values.inputs), 'utf8')) as Record<string, string>)

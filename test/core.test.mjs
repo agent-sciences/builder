@@ -82,6 +82,7 @@ import {
   prependStep,
   railItemsByRole,
   removeWorkflowInput,
+  recommendPlatforms,
   renderDarkModeSafeSvg,
   replaceStep,
   repoIndexSchema,
@@ -1079,7 +1080,7 @@ describe('platforms, warnings, and prompt compilation', () => {
     );
   });
 
-  it('pins every built-in starter: revision, compiled prompt on all five platforms, README spec and 3-line prompt', async () => {
+  it('pins every built-in starter: revision, compiled prompt on every registered platform, README spec and 3-line prompt', async () => {
     const snapshotPath = resolve(import.meta.dirname, 'starter-prompts.snapshot.json');
     const actual = Object.fromEntries(
       [...ALL_STARTERS]
@@ -1141,6 +1142,94 @@ describe('platforms, warnings, and prompt compilation', () => {
         prompt.includes(`## Step 1 · ${step.name} *(${comp.name})*`),
         `expected compiled prompt to use COMPONENT_REGISTRY.${compId}.name ("${comp.name}")`,
       );
+    }
+  });
+});
+
+describe('Generic Agent target', () => {
+  const TARGET = 'generic-agent';
+
+  function memoryStorage() {
+    const values = new Map();
+    return {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, String(value)),
+    };
+  }
+
+  it('registers the target without changing the default or best recommendations', () => {
+    assert.ok(PLATFORM_ORDER.includes(TARGET));
+    assert.equal(DEFAULT_PLATFORM, 'chatgpt-paid');
+    assert.ok(!recommendPlatforms(DEFAULT_STARTER).best.includes(TARGET));
+
+    const storage = memoryStorage();
+    savePlatform(TARGET, storage);
+    assert.equal(loadPlatform(storage), TARGET);
+    assert.equal(loadPlatform(memoryStorage()), 'chatgpt-paid');
+  });
+
+  it('compiles delegation instructions and a shared-context fallback without naming a host', () => {
+    assert.ok(PLATFORM_ORDER.includes(TARGET));
+    const prompt = compileCompletePrompt(DEFAULT_STARTER, TARGET);
+    assert.match(prompt, /Generic Agent/);
+    assert.match(prompt, /subagents|task coordination|delegation/i);
+    assert.match(prompt, /listed (allowed )?inputs/i);
+    assert.match(prompt, /unselected options/i);
+    assert.match(prompt, /shared (chat )?context/i);
+    assert.match(prompt, /sequential|Stage N/i);
+    for (const host of ['Hermes', 'ChatGPT', 'Claude', 'Copilot', 'Codex']) {
+      assert.doesNotMatch(prompt, new RegExp(host, 'i'));
+    }
+  });
+
+  it('uses conditional wording in every delegated step preview', () => {
+    assert.ok(PLATFORM_ORDER.includes(TARGET));
+    for (const starter of ALL_STARTERS) {
+      const graph = analyzeGraph(starter);
+      for (const step of graph.ordered) {
+        if (isMainSessionStep(step)) continue;
+        const preview = compileStepPreview(starter, step.id, TARGET);
+        assert.match(preview, /when available|if available/i, `${starter.id}/${step.id}`);
+        assert.doesNotMatch(preview, /launched in parallel|isolated fresh subagents/i);
+      }
+    }
+  });
+
+  it('uses conditional handoff wording for human steps', () => {
+    const human = appendStep(newBlankSystem('Human gate'), 'ask-me', 'ask-human').system;
+    const prompt = compileCompletePrompt(human, TARGET);
+    const preview = compileStepPreview(human, human.steps[0].id, TARGET);
+    for (const text of [prompt, preview]) {
+      assert.doesNotMatch(text, /downstream subagents/);
+      assert.match(text, /conditional delegation|shared-context fallback/i);
+    }
+  });
+
+  it('does not invent batch, quota, license, or host-specific limits', () => {
+    for (const starter of ALL_STARTERS) {
+      const findings = assessPlatform(starter, TARGET);
+      assert.ok(
+        !findings.some((finding) =>
+          ['batched-parallelism', 'batched-parallel-wave', 'quota-pressure'].includes(finding.code),
+        ),
+      );
+      assert.ok(
+        !findings.some((finding) => /Hermes|ChatGPT|Claude|Copilot|Codex/i.test(finding.message)),
+      );
+    }
+  });
+
+  it('lists the target in CLI help', async () => {
+    const { stdout } = await execFileAsync(process.execPath, ['src/cli.ts', '--help']);
+    assert.match(stdout, /generic-agent/);
+  });
+
+  it('adds generic prompt entries to the starter snapshot', async () => {
+    const snapshot = JSON.parse(
+      await readFile(new URL('./starter-prompts.snapshot.json', import.meta.url), 'utf8'),
+    );
+    for (const starter of ALL_STARTERS) {
+      assert.equal(typeof snapshot[starter.id].prompts[TARGET], 'string');
     }
   });
 });

@@ -7,18 +7,26 @@ import {
 import { analyzeGraph, resolveMapListInput } from './graph.ts';
 import { hasDefaultWording } from './components.ts';
 
-export type PlatformId =
-  'chatgpt-paid' | 'claude-paid' | 'free-single-chat' | 'claude-code' | 'codex';
-
 export type SupportLevel = 'supported' | 'session-dependent' | 'unsupported';
+export type PromptMode = 'subagent' | 'single-chat' | 'coding-agent';
+
+export type PlatformId =
+  'generic-agent' | 'chatgpt-paid' | 'claude-paid' | 'free-single-chat' | 'claude-code' | 'codex';
 
 export interface PlatformProfile {
   id: PlatformId;
   name: string;
   shortName: string;
-  supportsSubagents: boolean;
-  batchCap: number;
-  quotaWarnCalls: number;
+  promptMode: PromptMode;
+  supportsSubagents: SupportLevel;
+  batchCap?: number;
+  quotaWarnCalls?: number;
+  /** Target-specific instructions replacing the generic subagent orchestration notes. */
+  orchestrationNotes?: (stepCount: number) => string[];
+  /** Fallback instructions appended to the generic subagent orchestration notes. */
+  fallbackNote?: string;
+  /** Final-response style for targets without a staged shared-context fallback. */
+  closingStyle?: 'complete-subagent' | 'complete-delegated';
   /** A tip listed with the platform's checks and, after copying, among the next steps. */
   setupNote?: string;
   /**
@@ -38,6 +46,7 @@ const CHATGPT_WORK_MODE = {
 export const DEFAULT_PLATFORM: PlatformId = 'chatgpt-paid';
 
 export const PLATFORM_ORDER: PlatformId[] = [
+  'generic-agent',
   'chatgpt-paid',
   'claude-paid',
   'free-single-chat',
@@ -46,13 +55,36 @@ export const PLATFORM_ORDER: PlatformId[] = [
 ];
 
 export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
+  'generic-agent': {
+    id: 'generic-agent',
+    name: 'Generic Agent',
+    shortName: 'Generic Agent',
+    promptMode: 'subagent',
+    supportsSubagents: 'session-dependent',
+    orchestrationNotes: (stepCount: number) => [
+      `- Orchestrate this ${stepCount}-step workflow in **Generic Agent** using subagents, task coordination, or delegation mechanisms when available, so each step sees only its listed allowed inputs verbatim.`,
+      '- Never pass unselected options, raw brainstorming history, or coordinator commentary across step boundaries.',
+      '- If delegation is unavailable, run each stage sequentially under `### Stage N · <Artifact Name>` headings in one shared chat context, honoring each stage’s listed inputs.',
+      '- **Mandatory honesty disclosure:** If the staged fallback is used, begin your final reply with a one-line disclosure that all stages ran sequentially in one shared chat context (no isolated subagents).',
+    ],
+    capabilities: {
+      'web-search': 'session-dependent',
+      'code-execution': 'session-dependent',
+      'image-generation': 'session-dependent',
+      'read-files': 'session-dependent',
+      'run-tests': 'session-dependent',
+    },
+  },
   'chatgpt-paid': {
     id: 'chatgpt-paid',
     name: 'ChatGPT (Paid · Subagents)',
     shortName: 'ChatGPT (Paid)',
-    supportsSubagents: true,
+    promptMode: 'subagent',
+    supportsSubagents: 'supported',
     batchCap: 4,
     quotaWarnCalls: 12,
+    fallbackNote:
+      '- *ChatGPT note:* Use **Work** mode to spawn real isolated subagents. In **Chat** mode (or whenever subagents are unavailable), fall back to running stages sequentially under `### Stage N · <Artifact Name>` headings and state in a one-line note at the top of your reply that all stages ran in one shared chat context.',
     setupNote: `${CHATGPT_WORK_MODE.before}. Chat mode runs every step in one chat, with no separate agents.`,
     setupStep: CHATGPT_WORK_MODE,
     capabilities: {
@@ -67,9 +99,12 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     id: 'claude-paid',
     name: 'Claude (Paid · Subagents & Workflows)',
     shortName: 'Claude (Paid)',
-    supportsSubagents: true,
+    promptMode: 'subagent',
+    supportsSubagents: 'supported',
     batchCap: 6,
     quotaWarnCalls: 16,
+    fallbackNote:
+      '- *Claude Pro note:* If Dynamic Workflows are not enabled in `/config` (or subagents are unavailable in this session), fall back to running stages sequentially under `### Stage N · <Artifact Name>` headings and state at the top of your reply that all stages ran in one shared chat context.',
     setupNote:
       'On Claude Pro, enable Dynamic Workflows in /config if subagents do not launch automatically.',
     capabilities: {
@@ -84,7 +119,8 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     id: 'free-single-chat',
     name: 'Free / Single chat (Staged fallback)',
     shortName: 'Free / Single chat',
-    supportsSubagents: false,
+    promptMode: 'single-chat',
+    supportsSubagents: 'unsupported',
     batchCap: 1,
     quotaWarnCalls: 12,
     capabilities: {
@@ -99,7 +135,8 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     id: 'claude-code',
     name: 'Claude Code',
     shortName: 'Claude Code',
-    supportsSubagents: true,
+    promptMode: 'coding-agent',
+    supportsSubagents: 'supported',
     batchCap: 16,
     quotaWarnCalls: 30,
     capabilities: {
@@ -114,7 +151,8 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     id: 'codex',
     name: 'Codex (OpenAI)',
     shortName: 'Codex',
-    supportsSubagents: true,
+    promptMode: 'coding-agent',
+    supportsSubagents: 'supported',
     batchCap: 6,
     quotaWarnCalls: 20,
     capabilities: {
@@ -302,7 +340,26 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
       });
     }
 
-    if (!profile.supportsSubagents) {
+    if (profile.supportsSubagents === 'session-dependent') {
+      if (
+        step.kind === 'parallel' ||
+        step.kind === 'map' ||
+        step.kind === 'team' ||
+        step.kind === 'check' ||
+        step.kind === 'choose'
+      ) {
+        findings.push({
+          platformId,
+          stepId: step.id,
+          severity: 'warning',
+          code: 'session-dependent-subagents',
+          message: `"${step.name}" uses subagents only when they are available in your active ${profile.shortName} session; otherwise follow the prompt’s staged shared-context fallback.`,
+          short: 'Subagents depend on your session; staged fallback may be needed',
+        });
+      }
+    }
+
+    if (profile.supportsSubagents === 'unsupported') {
       if (step.kind === 'parallel' || step.kind === 'map') {
         findings.push({
           platformId,
@@ -341,7 +398,11 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
         });
       }
     } else {
-      if (step.kind === 'parallel' && step.members > profile.batchCap) {
+      if (
+        profile.batchCap !== undefined &&
+        step.kind === 'parallel' &&
+        step.members > profile.batchCap
+      ) {
         findings.push({
           platformId,
           stepId: step.id,
@@ -351,7 +412,11 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
           short: `Runs in batches of ${profile.batchCap}`,
         });
       }
-      if (step.kind === 'map' && stepMaxCalls(step, system) > profile.batchCap) {
+      if (
+        profile.batchCap !== undefined &&
+        step.kind === 'map' &&
+        stepMaxCalls(step, system) > profile.batchCap
+      ) {
         const maxWorkers = stepMaxCalls(step, system);
         findings.push({
           platformId,
@@ -362,7 +427,11 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
           short: `Runs in batches of ${profile.batchCap}`,
         });
       }
-      if (step.kind === 'team' && step.members > profile.batchCap) {
+      if (
+        profile.batchCap !== undefined &&
+        step.kind === 'team' &&
+        step.members > profile.batchCap
+      ) {
         findings.push({
           platformId,
           stepId: step.id,
@@ -375,7 +444,7 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
     }
   }
 
-  if (profile.supportsSubagents) {
+  if (profile.supportsSubagents !== 'unsupported' && profile.batchCap !== undefined) {
     for (const wave of graph.waves) {
       const concurrent = wave.filter((s) => stepPeakConcurrency(s, system) > 0);
       if (concurrent.length <= 1) continue;
@@ -394,7 +463,11 @@ export function assessPlatform(system: AgentSystem, platformId: PlatformId): Pla
     }
   }
 
-  if (profile.supportsSubagents && calls.maxCallsWithRetries > profile.quotaWarnCalls) {
+  if (
+    profile.supportsSubagents !== 'unsupported' &&
+    profile.quotaWarnCalls !== undefined &&
+    calls.maxCallsWithRetries > profile.quotaWarnCalls
+  ) {
     findings.push({
       platformId,
       stepId: 'system',

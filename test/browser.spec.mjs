@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
-import { STARTER_CATALOG, findStarter } from '../src/core/index.ts';
+import { STARTER_CATALOG, findStarter, PLATFORM_ORDER } from '../src/core/index.ts';
 
 const distDir = resolve(import.meta.dirname, '../dist');
 
@@ -323,6 +323,36 @@ test('one screen: the editor at rest, with Run as a dialog that copies the promp
   await expect(run.locator('.run-what')).toContainText('Your edits are not on GitHub');
   await expect(run.getByRole('button', { name: /instead/ })).toHaveCount(0);
   await expect(await openPromptPreview(page)).toContainText('# My story');
+});
+
+test('Generic Agent offers both prompt modes for a hosted workflow', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(baseUrl);
+  const run = await openRun(page);
+  await run.getByLabel('Where will you run this?').selectOption('generic-agent');
+
+  const prompt = await openPromptPreview(page);
+  await expect(prompt).toContainText('Generic Agent');
+  await run.getByRole('button', { name: /Switch to 3-line prompt/ }).click();
+  await expect(prompt).toContainText(
+    'URL: https://raw.githubusercontent.com/agent-sciences/systems/main/write-a-story/README.md',
+  );
+  await run.getByRole('button', { name: /Switch to full prompt/ }).click();
+  await expect(prompt).toContainText('## Step 1');
+
+  await run.getByRole('button', { name: 'Copy prompt' }).click();
+  await expect(run.locator('.next-step')).toContainText('agent host');
+  await expect(run.locator('.next-step').getByRole('link')).toHaveCount(0);
+});
+
+test('Generic Agent keeps local or edited workflows on the full prompt', async ({ page }) => {
+  await page.goto(baseUrl);
+  await renameWorkflow(page, 'Local story');
+
+  const run = await openRun(page);
+  await run.getByLabel('Where will you run this?').selectOption('generic-agent');
+  await expect(run.getByRole('button', { name: /Switch to 3-line prompt/ })).toHaveCount(0);
+  await expect(run.getByRole('button', { name: 'Download .md' })).toBeVisible();
 });
 
 test('starters open without blockers; a blocker names the platform and offers a switch; Share builds a GitHub page', async ({
@@ -1352,6 +1382,7 @@ test('the platform is a labelled choice in the top bar; the chip beside it state
   await expect(page.locator('.bar-platform')).toHaveText(/^Run on/);
   await expect(platform).toHaveValue('chatgpt-paid');
   await expect(platform.locator('option')).toHaveText([
+    'Generic Agent',
     'ChatGPT (Paid)',
     'Claude (Paid)',
     'Free / Single chat',
@@ -1385,7 +1416,7 @@ test('the platform is a labelled choice in the top bar; the chip beside it state
   await platform.selectOption('chatgpt-paid');
   await expect(chip).toHaveText('Ready');
   const others = panel.getByRole('group', { name: 'Also show problems on' });
-  await expect(others.getByRole('checkbox')).toHaveCount(4);
+  await expect(others.getByRole('checkbox')).toHaveCount(PLATFORM_ORDER.length - 1);
   await panel.getByRole('checkbox', { name: 'Claude (Paid)' }).check();
   await panel.getByRole('checkbox', { name: 'Codex' }).check();
   await expect(panel.locator('.also-check-row', { hasText: 'Claude (Paid)' })).toContainText(
@@ -1496,6 +1527,7 @@ test('the Run dialog shows at most one notice, in plain words, one line per kind
   const run = page.getByRole('dialog', { name: /^Run “/ });
   const platform = run.getByLabel('Where will you run this?');
   await expect(platform.locator('option')).toHaveText([
+    'Generic Agent',
     'ChatGPT (Paid)',
     'Claude (Paid)',
     'Free / Single chat',
