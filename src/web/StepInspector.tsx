@@ -370,9 +370,10 @@ export function StepInspector({
     }
   };
 
-  const winnerCue = PLATFORMS[primaryPlatform].supportsSubagents
-    ? stepReceivesWinnerOnly(system, step)
-    : undefined;
+  const winnerCue =
+    PLATFORMS[primaryPlatform].supportsSubagents !== 'unsupported'
+      ? stepReceivesWinnerOnly(system, step)
+      : undefined;
 
   return (
     <aside

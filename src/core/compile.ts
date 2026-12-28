@@ -155,12 +155,16 @@ function mapListLabel(
 
 function stepModeLine(
   step: WorkflowStep,
-  mode: 'subagent' | 'single-chat' | 'adaptive',
-  batchCap: number,
+  mode: 'subagent' | 'single-chat' | 'adaptive' | 'conditional',
+  batchCap: number | undefined,
   listSourceLabel?: string,
 ): string {
   if (step.kind === 'human') {
-    return 'Run in the **main session** and **pause for the user** — present the upstream options or artifact concisely, ask the user for their decision, and **STOP completely** (do not run later steps until the user replies). Once they reply, pass **only** the user’s chosen option or direction forward to downstream subagents (re-running upstream generation only if the user explicitly asks you to redo it).';
+    const handoff =
+      mode === 'conditional'
+        ? 'forward to downstream steps using the same conditional delegation or shared-context fallback'
+        : 'forward to downstream subagents';
+    return `Run in the **main session** and **pause for the user** — present the upstream options or artifact concisely, ask the user for their decision, and **STOP completely** (do not run later steps until the user replies). Once they reply, pass **only** the user’s chosen option or direction ${handoff} (re-running upstream generation only if the user explicitly asks you to redo it).`;
   }
   if (isMainSessionStep(step)) {
     return step.capabilities?.includes('image-generation')
@@ -172,32 +176,51 @@ function stepModeLine(
       const outputMode = step.outputMode ?? 'single';
       const count = step.itemCount ?? 5;
       if (outputMode === 'split') {
-        const actor = mode === 'single-chat' ? '1 focused stage' : '1 fresh subagent';
+        const actor =
+          mode === 'single-chat'
+            ? '1 focused stage'
+            : mode === 'conditional'
+              ? '1 fresh subagent when available; otherwise 1 focused stage in the shared chat context'
+              : '1 fresh subagent';
         if (step.splitCap === false) {
           return `${actor} breaking the work into **${count} clean, non-overlapping indexed items** (\`I1\`–\`I${count}\`), each self-contained for an isolated downstream worker. Keep all ${count} items intact.`;
         }
         return `${actor} breaking the work into natural, non-overlapping indexed items (\`I1\`, \`I2\`, …; **at most ${count}**), each self-contained for an isolated downstream worker. Keep all items intact.`;
       }
       if (outputMode === 'unusual') {
-        const actor = mode === 'single-chat' ? '1 focused stage' : '1 fresh subagent';
+        const actor =
+          mode === 'single-chat'
+            ? '1 focused stage'
+            : mode === 'conditional'
+              ? '1 fresh subagent when available; otherwise 1 focused stage in the shared chat context'
+              : '1 fresh subagent';
         return `${actor} generating **${count} distinct, non-cliché options** (\`O1\`–\`O${count}\`) via tail sampling—briefly verbalize a rough probability (aiming for uncommon options ≤ 0.10) so the model avoids default clichés, and keep all ${count} options intact.`;
       }
       if (outputMode === 'combine') {
         return mode === 'single-chat'
           ? '1 focused synthesis stage integrating all listed upstream outputs into one coherent result — deduplicate overlaps while preserving genuine disagreements and open tensions.'
-          : '1 fresh subagent integrating all listed upstream outputs into one coherent result — deduplicate overlaps while preserving genuine disagreements and open tensions instead of averaging them away.';
+          : mode === 'conditional'
+            ? '1 fresh subagent when available, otherwise 1 focused synthesis stage in the shared chat context integrating all listed upstream outputs into one coherent result — deduplicate overlaps while preserving genuine disagreements and open tensions.'
+            : '1 fresh subagent integrating all listed upstream outputs into one coherent result — deduplicate overlaps while preserving genuine disagreements and open tensions instead of averaging them away.';
       }
       return mode === 'single-chat'
         ? '1 focused stage (use only the listed inputs)'
-        : '1 fresh subagent receiving only the listed inputs';
+        : mode === 'conditional'
+          ? '1 fresh subagent receiving only the listed inputs when available; otherwise 1 focused stage in the shared chat context using only the listed inputs'
+          : '1 fresh subagent receiving only the listed inputs';
     }
     case 'parallel': {
       const members = step.members;
       if (mode === 'single-chat') {
         return `${members} distinct passes drafted independently before comparing (give each pass the listed inputs without letting passes influence each other)`;
       }
+      if (mode === 'conditional') {
+        return `${members} distinct passes using fresh subagents when available, otherwise drafting independently and sequentially in one shared chat context (give each pass the listed inputs without letting passes influence each other)`;
+      }
       const batchNote =
-        members > batchCap ? ` Queue in batches of at most ${batchCap} at once.` : '';
+        batchCap !== undefined && members > batchCap
+          ? ` Queue in batches of at most ${batchCap} at once.`
+          : '';
       return `${members} isolated fresh subagents launched in parallel — give each worker the listed inputs independently without letting workers see each other’s drafts. Collect all ${members} outputs before continuing.${batchNote}`;
     }
     case 'map': {
@@ -206,18 +229,32 @@ function stepModeLine(
       if (mode === 'single-chat') {
         return `1 distinct pass per item from ${source} (up to ${maxItems} items) drafted independently before comparing — process item i using any other listed inputs and shared workflow inputs as shared context without letting items bleed across passes`;
       }
-      const batchNote = maxItems > batchCap ? `, queueing in batches of at most ${batchCap}` : '';
+      if (mode === 'conditional') {
+        return `1 distinct pass per item from ${source} (up to ${maxItems} items), using a fresh subagent when available and otherwise drafting sequentially in one shared chat context — process item i using any other listed inputs and shared workflow inputs as shared context without letting items bleed across passes`;
+      }
+      const batchNote =
+        batchCap !== undefined && maxItems > batchCap
+          ? `, queueing in batches of at most ${batchCap}`
+          : '';
       return `1 isolated fresh subagent per item from ${source} (up to ${maxItems} items, launched in parallel${batchNote}) — deliver item i exclusively to worker i, passing any other listed inputs and shared workflow inputs as shared context, so no worker sees other items or peer drafts. Collect all individual outputs in order before continuing.`;
     }
     case 'team': {
       if (mode === 'single-chat') {
         return `${step.members} roles across ${step.rounds} structured rounds (**Round 1 drafted independently** before cross-reading; in round 2+, each responds to the other roles’ previous-round notes), then synthesize into one result preserving unresolved disagreements`;
       }
+      if (mode === 'conditional') {
+        return `${step.members} roles across ${step.rounds} structured rounds using fresh subagents when available and otherwise running sequentially in one shared chat context (**Round 1 drafted independently** before cross-reading; in round 2+, each responds to the other roles’ previous-round notes), then synthesize into one result preserving unresolved disagreements`;
+      }
       return `${step.members} subagents working across ${step.rounds} synchronized rounds (**Round 1 runs blind and in parallel** so every member surfaces its own analysis before seeing peers; from round 2 onward, each sees its own prior note and peers’ notes from the preceding round—hosts with persistent subagents may resume each member’s thread, otherwise launch fresh round-2+ subagents; finish each round before starting the next), followed by 1 fresh synthesis subagent preserving unresolved disagreements.`;
     }
     case 'choose': {
       const keepCount = step.keepCount ?? 1;
-      const actor = mode === 'single-chat' ? '1 focused decision stage' : '1 fresh subagent';
+      const actor =
+        mode === 'single-chat'
+          ? '1 focused decision stage'
+          : mode === 'conditional'
+            ? '1 fresh subagent when available; otherwise 1 focused decision stage in the shared chat context'
+            : '1 fresh subagent';
       const pickPhrase =
         keepCount > 1 ? `the top **${keepCount}** options` : 'the single winning option';
       return `${actor} with sole authority over this choice — select ${pickPhrase} and **drop all unselected options** so downstream steps are not anchored on them.`;
@@ -227,7 +264,9 @@ function stepModeLine(
       const evals = n === 1 ? '1 independent evaluator' : `${n} independent evaluators`;
       return mode === 'single-chat'
         ? `${evals} reviewing strictly against the acceptance criterion without defending the draft`
-        : `${evals} in ${n === 1 ? 'a fresh subagent' : 'fresh subagents'} that did not participate in drafting`;
+        : mode === 'conditional'
+          ? `${evals} in ${n === 1 ? 'a fresh subagent' : 'fresh subagents'} when available, otherwise ${evals} reviewing in the shared chat context without defending the draft`
+          : `${evals} in ${n === 1 ? 'a fresh subagent' : 'fresh subagents'} that did not participate in drafting`;
     }
   }
 }
@@ -238,8 +277,8 @@ function renderStepBlock(
   step: WorkflowStep,
   stepNum: number,
   incomingRetries: Array<{ fromStep: WorkflowStep; maxRetries: number }>,
-  mode: 'subagent' | 'single-chat' | 'adaptive',
-  batchCap: number,
+  mode: 'subagent' | 'single-chat' | 'adaptive' | 'conditional',
+  batchCap: number | undefined,
   headingPrefix: string,
   scratchDir?: string,
 ): string {
@@ -369,8 +408,8 @@ function renderStepBlock(
 function buildStepsMarkdown(
   system: AgentSystem,
   graph: GraphAnalysis,
-  mode: 'subagent' | 'single-chat' | 'adaptive',
-  batchCap: number,
+  mode: 'subagent' | 'single-chat' | 'adaptive' | 'conditional',
+  batchCap: number | undefined,
   headingPrefix: string,
   scratchDir?: string,
 ): string {
@@ -395,6 +434,10 @@ function buildStepsMarkdown(
       if (mode === 'single-chat') {
         blocks.push(
           `> **Independent wave (${nums}):** These steps do not depend on each other — draft each stage independently without letting one influence the others before moving to downstream steps.`,
+        );
+      } else if (mode === 'conditional') {
+        blocks.push(
+          `> **Independent wave (${nums}):** These steps do not depend on each other — use subagents when available; otherwise draft each stage independently and sequentially in one shared chat context without letting one influence the others before moving to downstream steps.`,
         );
       } else {
         blocks.push(
@@ -424,7 +467,7 @@ function buildStepsMarkdown(
 function buildFinalResponseLines(
   system: AgentSystem,
   graph: GraphAnalysis,
-  style: 'complete-single' | 'complete-subagent' | 'readme',
+  style: 'complete-single' | 'complete-subagent' | 'complete-delegated' | 'readme',
 ): string[] {
   const outStep = graph.outputStep;
   const summaryPhrase =
@@ -441,9 +484,11 @@ function buildFinalResponseLines(
   const closingNote =
     style === 'complete-single'
       ? 'Include the mandatory one-line shared-context disclosure at the very top of your reply.'
-      : style === 'readme'
-        ? 'End with a brief 1–2 line execution note confirming whether each step ran in a fresh subagent or fell back to a single shared context.'
-        : 'End with a 1–2 line execution note confirming whether each step ran in a fresh subagent (or main session where specified) or fell back to a single shared context.';
+      : style === 'complete-delegated'
+        ? 'End with a 1–2 line execution note confirming whether each step ran in a fresh subagent or main session where specified.'
+        : style === 'readme'
+          ? 'End with a brief 1–2 line execution note confirming whether each step ran in a fresh subagent or fell back to a single shared context.'
+          : 'End with a 1–2 line execution note confirming whether each step ran in a fresh subagent (or main session where specified) or fell back to a single shared context.';
 
   return [mainLine, closingNote];
 }
@@ -469,7 +514,11 @@ export function compileStepPreview(
     step,
     graph.numberOf[stepId] ?? 1,
     incomingRetries,
-    targetId === 'free-single-chat' ? 'single-chat' : 'subagent',
+    profile.promptMode === 'single-chat'
+      ? 'single-chat'
+      : profile.conditionalSubagents || profile.supportsSubagents === 'session-dependent'
+        ? 'conditional'
+        : 'subagent',
     profile.batchCap,
     '###',
   );
@@ -481,8 +530,13 @@ export function compileCompletePrompt(
   values: InputValues = {},
 ): string {
   const profile = PLATFORMS[targetId];
-  const singleChat = targetId === 'free-single-chat';
-  const isCodingAgent = targetId === 'claude-code' || targetId === 'codex';
+  const singleChat = profile.promptMode === 'single-chat';
+  const isCodingAgent = profile.promptMode === 'coding-agent';
+  const stepMode = singleChat
+    ? 'single-chat'
+    : profile.conditionalSubagents || profile.supportsSubagents === 'session-dependent'
+      ? 'conditional'
+      : 'subagent';
   const scratchDir = isCodingAgent
     ? `/tmp/agent-system-${slugifyId(system.id, 'system')}-<run-id>/`
     : undefined;
@@ -507,24 +561,26 @@ export function compileCompletePrompt(
     lines.push(
       `- Orchestrate this ${graph.ordered.length}-step workflow in **${profile.shortName}** using a fresh per-run scratch folder (\`${scratchDir}\`, substituting a unique run ID) so handoffs stay verbatim without dirtying the repository.`,
       '- Save each system input to its file below, then launch a **fresh subagent** per step reading **only** its listed input file(s) and writing its output file.',
-      `- Keep at most **${profile.batchCap}** subagents active at once, queueing any remaining independent workers with the same frozen inputs.`,
+      ...(profile.batchCap !== undefined
+        ? [
+            `- Keep at most **${profile.batchCap}** subagents active at once, queueing any remaining independent workers with the same frozen inputs.`,
+          ]
+        : []),
       '- *Honesty note:* Subagent isolation is coordinator-followed rather than hard sandbox enforcement.',
     );
+  } else if (profile.orchestrationNotes) {
+    lines.push(...profile.orchestrationNotes(graph.ordered.length));
   } else {
     lines.push(
       `- Orchestrate this ${graph.ordered.length}-step workflow in **${profile.shortName}** using fresh subagents (or dynamic workflows) so each step sees **only** its listed allowed inputs verbatim.`,
       '- Never pass unselected options, raw brainstorming history, or coordinator commentary across step boundaries.',
-      `- Launch independent parallel steps concurrently, queueing in batches of at most **${profile.batchCap}** if needed.`,
+      ...(profile.batchCap !== undefined
+        ? [
+            `- Launch independent parallel steps concurrently, queueing in batches of at most **${profile.batchCap}** if needed.`,
+          ]
+        : []),
     );
-    if (targetId === 'claude-paid') {
-      lines.push(
-        '- *Claude Pro note:* If Dynamic Workflows are not enabled in `/config` (or subagents are unavailable in this session), fall back to running stages sequentially under `### Stage N · <Artifact Name>` headings and state at the top of your reply that all stages ran in one shared chat context.',
-      );
-    } else {
-      lines.push(
-        '- *ChatGPT note:* Use **Work** mode to spawn real isolated subagents. In **Chat** mode (or whenever subagents are unavailable), fall back to running stages sequentially under `### Stage N · <Artifact Name>` headings and state in a one-line note at the top of your reply that all stages ran in one shared chat context.',
-      );
-    }
+    if (profile.fallbackNote) lines.push(profile.fallbackNote);
   }
 
   lines.push('', '## Inputs');
@@ -547,17 +603,14 @@ export function compileCompletePrompt(
 
   lines.push(
     '',
-    buildStepsMarkdown(
-      system,
-      graph,
-      singleChat ? 'single-chat' : 'subagent',
-      profile.batchCap,
-      '##',
-      scratchDir,
-    ),
+    buildStepsMarkdown(system, graph, stepMode, profile.batchCap, '##', scratchDir),
     '',
     '## Final response',
-    ...buildFinalResponseLines(system, graph, singleChat ? 'complete-single' : 'complete-subagent'),
+    ...buildFinalResponseLines(
+      system,
+      graph,
+      singleChat ? 'complete-single' : (profile.closingStyle ?? 'complete-subagent'),
+    ),
   );
 
   return lines.join('\n') + '\n';

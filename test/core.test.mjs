@@ -82,6 +82,7 @@ import {
   prependStep,
   railItemsByRole,
   removeWorkflowInput,
+  recommendPlatforms,
   renderDarkModeSafeSvg,
   replaceStep,
   repoIndexSchema,
@@ -1079,7 +1080,7 @@ describe('platforms, warnings, and prompt compilation', () => {
     );
   });
 
-  it('pins every built-in starter: revision, compiled prompt on all five platforms, README spec and 3-line prompt', async () => {
+  it('pins every built-in starter: revision, compiled prompt on every registered platform, README spec and 3-line prompt', async () => {
     const snapshotPath = resolve(import.meta.dirname, 'starter-prompts.snapshot.json');
     const actual = Object.fromEntries(
       [...ALL_STARTERS]
@@ -3690,5 +3691,262 @@ describe('chat attachment inputs', () => {
     const legacy = findStarter('write-a-story');
     assert.equal(instruction(compileReadmeSpec(legacy)), '');
     assert.ok(compileShortPrompt(legacy, url).includes('Topic: A bear'));
+  });
+});
+
+describe('Microsoft Copilot workflow targets', () => {
+  const m365Ids = ['m365-cowork', 'm365-chat-tasks', 'm365-chat'];
+  const memoryStorage = () => {
+    const values = new Map();
+    return {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+      removeItem: (key) => {
+        values.delete(key);
+      },
+    };
+  };
+
+  it('registers targets, preserves the default, round-trips preferences, and ranks recommendations', () => {
+    assert.deepEqual(PLATFORM_ORDER.slice(-3), m365Ids);
+    assert.equal(DEFAULT_PLATFORM, 'chatgpt-paid');
+    const storage = memoryStorage();
+    savePlatform('m365-cowork', storage);
+    assert.equal(loadPlatform(storage), 'm365-cowork');
+    const story = findStarter('write-a-story');
+    assert.ok(story);
+    const best = recommendPlatforms(story).best;
+    assert.deepEqual(best.slice(0, 2), ['m365-cowork', 'm365-chat-tasks']);
+    assert.ok(!best.includes('m365-chat'));
+    assert.deepEqual(
+      best.filter((id) => !m365Ids.includes(id)),
+      ['chatgpt-paid', 'claude-paid', 'claude-code', 'codex'],
+    );
+  });
+
+  it('compiles Cowork-specific orchestration and human checkpoints', () => {
+    const story = findStarter('write-a-story');
+    assert.ok(story);
+    const prompt = compileCompletePrompt(story, 'm365-cowork');
+    assert.match(prompt, /Microsoft Copilot Cowork/);
+    assert.match(prompt, /delegated task plan/);
+    assert.match(prompt, /checkpoint/i);
+    assert.match(prompt, /approval/i);
+    assert.match(prompt, /subagents when available/i);
+    assert.match(prompt, /If subagents are unavailable/i);
+    assert.match(prompt, /shared chat context/i);
+    assert.match(prompt, /Mandatory honesty disclosure/i);
+    assert.doesNotMatch(
+      prompt,
+      /isolated fresh subagents launched in parallel|launching subagent steps concurrently/i,
+    );
+    assert.doesNotMatch(
+      prompt,
+      /Frontier|sandbox|temporary, isolated file processing|local repository access|local test execution/i,
+    );
+    assert.doesNotMatch(prompt, /\/tmp\/agent-system-/);
+    assert.doesNotMatch(prompt, /ChatGPT Work mode/);
+    assert.doesNotMatch(prompt, /fell back to a single shared context/);
+    const human = appendStep(newBlankSystem('Human gate'), 'ask-me', 'ask-human').system;
+    const humanPrompt = compileCompletePrompt(human, 'm365-cowork');
+    assert.match(
+      humanPrompt,
+      /Map every human step to a plan checkpoint that pauses for user approval/,
+    );
+    const humanStepBlock = humanPrompt.split('## Step 1')[1] ?? '';
+    assert.match(humanStepBlock, /pause|STOP/i);
+    assert.doesNotMatch(humanStepBlock, /downstream subagents/);
+    assert.match(humanStepBlock, /conditional delegation|shared-context fallback/i);
+    const humanPreview = compileStepPreview(human, human.steps[0].id, 'm365-cowork');
+    assert.doesNotMatch(humanPreview, /downstream subagents/);
+    assert.match(humanPreview, /conditional delegation|shared-context fallback/i);
+  });
+
+  it('compiles Chat task coordination with conditional subagents and fallback', () => {
+    const story = findStarter('write-a-story');
+    assert.ok(story);
+    const prompt = compileCompletePrompt(story, 'm365-chat-tasks');
+    assert.match(prompt, /Auto/);
+    assert.match(prompt, /task coordination/i);
+    assert.match(prompt, /subagents?/i);
+    assert.match(prompt, /when available|if available/i);
+    assert.match(prompt, /shared context|shared chat context/i);
+    assert.match(prompt, /disclosure/i);
+    assert.doesNotMatch(
+      prompt,
+      /protected, isolated environment|sandboxed cloud environment|protected environment|sandbox/i,
+    );
+    assert.doesNotMatch(prompt, /Frontier/i);
+    assert.match(prompt, /Never pass unselected options/);
+    assert.doesNotMatch(prompt, /Queue in batches/);
+  });
+
+  it('compiles plain Chat with fresh subagents when available and staged fallback', () => {
+    const story = findStarter('write-a-story');
+    assert.ok(story);
+    const prompt = compileCompletePrompt(story, 'm365-chat');
+    assert.match(prompt, /fresh subagents?/i);
+    assert.match(prompt, /when available|if available/i);
+    assert.match(prompt, /staged|sequential/i);
+    assert.match(prompt, /shared context|shared chat context/i);
+    assert.match(prompt, /disclosure/i);
+    assert.match(prompt, /Never pass unselected options/);
+    assert.doesNotMatch(prompt, /Work mode/);
+    const preview = compileStepPreview(story, story.steps[0].id, 'm365-chat');
+    assert.match(preview, /fresh subagent/);
+  });
+
+  it('uses conditional step wording for all M365 targets', () => {
+    const starter = findStarter('create-an-image');
+    assert.ok(starter);
+    for (const id of m365Ids) {
+      const prompt = compileCompletePrompt(starter, id);
+      assert.doesNotMatch(prompt, /launched in parallel|launching subagent steps concurrently/i);
+      const firstStepBlock = prompt.split('## Step 1')[1] ?? '';
+      assert.match(firstStepBlock, /when available|if available/i);
+      const preview = compileStepPreview(starter, starter.steps[0].id, id);
+      assert.match(preview, /when available|if available/i);
+      assert.doesNotMatch(preview, /launched in parallel/i);
+    }
+  });
+
+  it('uses conservative capabilities and suppresses unknown batch and quota limits', () => {
+    for (const id of m365Ids) {
+      for (const cap of ['code-execution', 'image-generation']) {
+        const workflow = appendStep(newBlankSystem(`Capability ${cap}`), 'work-alone').system;
+        workflow.steps[0].capabilities = [cap];
+        const findings = assessPlatform(workflow, id);
+        assert.ok(
+          findings.some(
+            (finding) =>
+              finding.code === `session-dependent-${cap}` && finding.severity === 'warning',
+          ),
+          `${id} should warn about ${cap}`,
+        );
+        assert.ok(!findings.some((finding) => finding.severity === 'hard'));
+      }
+      for (const cap of ['read-files', 'run-tests']) {
+        const workflow = appendStep(newBlankSystem(`Capability ${cap}`), 'work-alone').system;
+        workflow.steps[0].capabilities = [cap];
+        assert.ok(
+          assessPlatform(workflow, id).some(
+            (finding) => finding.code === `unsupported-${cap}` && finding.severity === 'hard',
+          ),
+          `${id} should block ${cap}`,
+        );
+      }
+      const web = appendStep(newBlankSystem('Web capability'), 'work-alone').system;
+      web.steps[0].capabilities = ['web-search'];
+      assert.ok(!assessPlatform(web, id).some((finding) => finding.severity === 'hard'));
+
+      const workflows = [
+        {
+          ...newBlankSystem('Parallel limits'),
+          steps: [
+            {
+              id: 'parallel',
+              kind: 'parallel',
+              name: 'Parallel',
+              members: 16,
+              task: 'Explore independently.',
+              inputs: ['$input:topic'],
+              outputLabel: 'Parallel output',
+            },
+          ],
+        },
+        {
+          ...newBlankSystem('Map limits'),
+          steps: [
+            {
+              id: 'map',
+              kind: 'map',
+              name: 'Map',
+              maxItems: 12,
+              task: 'Review each item.',
+              inputs: ['$input:topic'],
+              outputLabel: 'Map output',
+            },
+          ],
+        },
+        {
+          ...newBlankSystem('Team limits'),
+          steps: [
+            {
+              id: 'team',
+              kind: 'team',
+              name: 'Team',
+              members: 5,
+              rounds: 2,
+              task: 'Work together.',
+              inputs: ['$input:topic'],
+              outputLabel: 'Team output',
+            },
+          ],
+        },
+      ];
+      for (const workflow of workflows) {
+        const findings = assessPlatform(workflow, id);
+        assert.ok(
+          !findings.some((finding) =>
+            [
+              'batched-parallelism',
+              'batched-parallel-wave',
+              'team-exceeds-concurrency',
+              'quota-pressure',
+            ].includes(finding.code),
+          ),
+          `${id} should not invent limits`,
+        );
+        assert.doesNotMatch(compileCompletePrompt(workflow, id), /Queue in batches/);
+      }
+    }
+  });
+
+  it('keeps every bundled starter free of hard blockers on the new targets', () => {
+    for (const starter of ALL_STARTERS) {
+      for (const id of m365Ids) {
+        assert.equal(
+          assessPlatform(starter, id).filter((finding) => finding.severity === 'hard').length,
+          0,
+          `${starter.id} should run on ${id}`,
+        );
+      }
+    }
+  });
+
+  it('supports every M365 target in the CLI and help output', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'm365-cli-'));
+    try {
+      const story = findStarter('write-a-story');
+      assert.ok(story);
+      const workflowPath = join(dir, 'story.json');
+      await writeFile(workflowPath, JSON.stringify(story, null, 2), 'utf8');
+      for (const id of m365Ids) {
+        const outputPath = join(dir, `${id}.md`);
+        await cliMain(['prompt', workflowPath, '--target', id, '--out', outputPath]);
+        assert.equal(await readFile(outputPath, 'utf8'), compileCompletePrompt(story, id), id);
+      }
+      const binPath = resolve(import.meta.dirname, '..', 'bin', 'agent-systems.mjs');
+      const { stdout } = await execFileAsync(process.execPath, [binPath, '--help']);
+      for (const id of PLATFORM_ORDER) assert.ok(stdout.includes(id), id);
+      await assert.rejects(
+        () => cliMain(['prompt', workflowPath, '--target', 'unknown-target']),
+        /Unknown target/,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('includes M365 recommendations in GitHub README labels', () => {
+    const story = findStarter('write-a-story');
+    assert.ok(story);
+    const multi = buildMultiWorkflowRepo([story], { repo: 'owner/systems' });
+    assert.ok(multi.rootReadme.includes('Microsoft Copilot Cowork'));
+    assert.ok(multi.rootReadme.includes('Microsoft Copilot Chat (Tasks)'));
+    assert.ok(multi.workflows['write-a-story'].readme.includes('Microsoft Copilot Cowork'));
+    assert.ok(!multi.rootReadme.includes('| Coding agents |'));
   });
 });

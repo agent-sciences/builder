@@ -1357,6 +1357,9 @@ test('the platform is a labelled choice in the top bar; the chip beside it state
     'Free / Single chat',
     'Claude Code',
     'Codex',
+    'Microsoft Copilot Cowork',
+    'Microsoft Copilot Chat (Tasks)',
+    'Paid Microsoft Copilot Chat',
   ]);
 
   // The panel does not repeat the choice; it takes focus, so Escape closes it
@@ -1385,7 +1388,7 @@ test('the platform is a labelled choice in the top bar; the chip beside it state
   await platform.selectOption('chatgpt-paid');
   await expect(chip).toHaveText('Ready');
   const others = panel.getByRole('group', { name: 'Also show problems on' });
-  await expect(others.getByRole('checkbox')).toHaveCount(4);
+  await expect(others.getByRole('checkbox')).toHaveCount(7);
   await panel.getByRole('checkbox', { name: 'Claude (Paid)' }).check();
   await panel.getByRole('checkbox', { name: 'Codex' }).check();
   await expect(panel.locator('.also-check-row', { hasText: 'Claude (Paid)' })).toContainText(
@@ -1501,6 +1504,9 @@ test('the Run dialog shows at most one notice, in plain words, one line per kind
     'Free / Single chat',
     'Claude Code',
     'Codex',
+    'Microsoft Copilot Cowork',
+    'Microsoft Copilot Chat (Tasks)',
+    'Paid Microsoft Copilot Chat',
   ]);
   const notices = run.locator('.finding-banner');
   await expect(notices).toHaveCount(0);
@@ -4028,4 +4034,57 @@ test('repeated rounds keep their columns, and step text is read as Markdown', as
   await expect(instructions.locator('strong', { hasText: 'How to run:' })).toBeVisible();
   await expect(instructions.locator('strong', { hasText: 'Worker:' })).toBeVisible();
   await expect(instructions).not.toContainText('**');
+});
+
+test('M365 targets appear in every selector and copy full target-specific prompts', async ({
+  page,
+}) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(`${baseUrl}/?system=write-a-story&run=1`);
+  const run = page.getByRole('dialog', { name: /^Run “/ });
+  const platform = run.getByLabel('Where will you run this?');
+  const expectedOptions = [
+    'ChatGPT (Paid)',
+    'Claude (Paid)',
+    'Free / Single chat',
+    'Claude Code',
+    'Codex',
+    'Microsoft Copilot Cowork',
+    'Microsoft Copilot Chat (Tasks)',
+    'Paid Microsoft Copilot Chat',
+  ];
+  await expect(platform).toHaveValue('chatgpt-paid');
+  expect(await platform.locator('option').allTextContents()).toEqual(expectedOptions);
+
+  const targets = [
+    ['m365-cowork', 'Microsoft Copilot Cowork'],
+    ['m365-chat-tasks', 'Microsoft Copilot Chat (Tasks)'],
+    ['m365-chat', 'Paid Microsoft Copilot Chat'],
+  ];
+  for (const [id, label] of targets) {
+    await platform.selectOption(id);
+    await expect(run.locator('.run-what')).toContainText('Copies the full prompt');
+    const preview = await openPromptPreview(page);
+    await expect(preview).toContainText(label);
+    await expect(run.locator('.preview-switch')).toHaveCount(1);
+    await expect(run.getByRole('button', { name: 'Copy the 3-line prompt instead' })).toBeVisible();
+    await run.getByRole('button', { name: /Switch to 3-line prompt/ }).click();
+    await expect(preview).toContainText('URL: https://raw.githubusercontent.com/');
+    await expect(run.locator('.run-advanced')).toBeVisible();
+    await run.getByRole('button', { name: /Switch to full prompt/ }).click();
+    await expect(preview).toContainText(label);
+    await run.getByRole('button', { name: 'Copy prompt' }).click();
+    await expect(run.locator('.next-step')).toContainText('Copied');
+    await expect(run.getByRole('link', { name: /Open Microsoft Copilot/ })).toHaveAttribute(
+      'href',
+      'https://copilot.cloud.microsoft/',
+    );
+  }
+
+  await page.keyboard.press('Escape');
+  const bar = barPlatform(page);
+  expect(await bar.locator('option').allTextContents()).toEqual(expectedOptions);
+  const panel = await openChecks(page);
+  const panelPlatform = panel.locator('.checks-platform select');
+  expect(await panelPlatform.locator('option').allTextContents()).toEqual(expectedOptions);
 });

@@ -535,11 +535,8 @@ export function buildMultiWorkflowRepo(
     });
     const principles = systemPrinciples(system).slice(0, 3).join(', ');
     const { best } = recommendPlatforms(system);
-    const platformsLabel = best
-      .filter((id) => id === 'chatgpt-paid' || id === 'claude-paid')
-      .map((id) => (id === 'chatgpt-paid' ? 'ChatGPT' : 'Claude'))
-      .join(', ');
-    const row = `| [**${escapeMarkdownCell(system.name)}**](./${system.id}/) | ${escapeMarkdownCell(system.description)} | ${escapeMarkdownCell(principles)} | ${platformsLabel || 'Coding agents'} | [Edit →](${bundle.editUrl}) |`;
+    const platformsLabel = best.map((id) => PLATFORMS[id].shortName).join(', ');
+    const row = `| [**${escapeMarkdownCell(system.name)}**](./${system.id}/) | ${escapeMarkdownCell(system.description)} | ${escapeMarkdownCell(principles)} | ${platformsLabel || 'Check capabilities'} | [Edit →](${bundle.editUrl}) |`;
     const key = group ?? '';
     const list = groupedRows.get(key) ?? [];
     list.push(row);
