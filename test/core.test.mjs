@@ -3734,6 +3734,14 @@ describe('Microsoft Copilot workflow targets', () => {
     assert.match(prompt, /delegated task plan/);
     assert.match(prompt, /checkpoint/i);
     assert.match(prompt, /approval/i);
+    assert.match(prompt, /subagents when available/i);
+    assert.match(prompt, /If subagents are unavailable/i);
+    assert.match(prompt, /shared chat context/i);
+    assert.match(prompt, /Mandatory honesty disclosure/i);
+    assert.doesNotMatch(
+      prompt,
+      /isolated fresh subagents launched in parallel|launching subagent steps concurrently/i,
+    );
     assert.doesNotMatch(
       prompt,
       /Frontier|sandbox|temporary, isolated file processing|local repository access|local test execution/i,
@@ -3749,6 +3757,11 @@ describe('Microsoft Copilot workflow targets', () => {
     );
     const humanStepBlock = humanPrompt.split('## Step 1')[1] ?? '';
     assert.match(humanStepBlock, /pause|STOP/i);
+    assert.doesNotMatch(humanStepBlock, /downstream subagents/);
+    assert.match(humanStepBlock, /conditional delegation|shared-context fallback/i);
+    const humanPreview = compileStepPreview(human, human.steps[0].id, 'm365-cowork');
+    assert.doesNotMatch(humanPreview, /downstream subagents/);
+    assert.match(humanPreview, /conditional delegation|shared-context fallback/i);
   });
 
   it('compiles Chat task coordination with conditional subagents and fallback', () => {
@@ -3785,14 +3798,17 @@ describe('Microsoft Copilot workflow targets', () => {
     assert.match(preview, /fresh subagent/);
   });
 
-  it('uses adaptive step wording for session-dependent Chat targets', () => {
+  it('uses conditional step wording for all M365 targets', () => {
     const starter = findStarter('create-an-image');
     assert.ok(starter);
-    for (const id of ['m365-chat-tasks', 'm365-chat']) {
+    for (const id of m365Ids) {
       const prompt = compileCompletePrompt(starter, id);
       assert.doesNotMatch(prompt, /launched in parallel|launching subagent steps concurrently/i);
       const firstStepBlock = prompt.split('## Step 1')[1] ?? '';
       assert.match(firstStepBlock, /when available|if available/i);
+      const preview = compileStepPreview(starter, starter.steps[0].id, id);
+      assert.match(preview, /when available|if available/i);
+      assert.doesNotMatch(preview, /launched in parallel/i);
     }
   });
 

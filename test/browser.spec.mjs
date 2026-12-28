@@ -4066,6 +4066,13 @@ test('M365 targets appear in every selector and copy full target-specific prompt
     await expect(run.locator('.run-what')).toContainText('Copies the full prompt');
     const preview = await openPromptPreview(page);
     await expect(preview).toContainText(label);
+    await expect(run.locator('.preview-switch')).toHaveCount(1);
+    await expect(run.getByRole('button', { name: 'Copy the 3-line prompt instead' })).toBeVisible();
+    await run.getByRole('button', { name: /Switch to 3-line prompt/ }).click();
+    await expect(preview).toContainText('URL: https://raw.githubusercontent.com/');
+    await expect(run.locator('.run-advanced')).toBeVisible();
+    await run.getByRole('button', { name: /Switch to full prompt/ }).click();
+    await expect(preview).toContainText(label);
     await run.getByRole('button', { name: 'Copy prompt' }).click();
     await expect(run.locator('.next-step')).toContainText('Copied');
     await expect(run.getByRole('link', { name: /Open Microsoft Copilot/ })).toHaveAttribute(

@@ -26,6 +26,8 @@ export interface PlatformProfile {
   shortName: string;
   promptMode: PromptMode;
   supportsSubagents: SupportLevel;
+  /** Use conditional delegation wording even when the host capability is supported. */
+  conditionalSubagents?: boolean;
   batchCap?: number;
   quotaWarnCalls?: number;
   /** Target-specific instructions replacing the generic subagent orchestration notes. */
@@ -158,11 +160,14 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     shortName: 'Microsoft Copilot Cowork',
     promptMode: 'subagent',
     supportsSubagents: 'supported',
+    conditionalSubagents: true,
     closingStyle: 'complete-delegated',
     orchestrationNotes: (stepCount) => [
       `- Orchestrate this ${stepCount}-step workflow in **Microsoft Copilot Cowork** as a delegated task plan.`,
-      '- Create plan checkpoints before delegated work and after each step. Pause for user approval at each checkpoint and before sensitive actions, and resume only after approval. Map every human step to a plan checkpoint that pauses for user approval.',
-      '- Give each subagent only its listed allowed inputs verbatim. Never pass unselected options, raw brainstorming history, or coordinator commentary across step boundaries.',
+      '- Use subagents when available in this session. Create plan checkpoints before delegated work and after each step. Pause for user approval at each checkpoint and before sensitive actions, and resume only after approval. Map every human step to a plan checkpoint that pauses for user approval.',
+      '- When delegating to a subagent, give it only its listed allowed inputs verbatim. Never pass unselected options, raw brainstorming history, or coordinator commentary across step boundaries.',
+      '- If subagents are unavailable, run the stages sequentially under `### Stage N · <Artifact Name>` headings in one shared chat context, honoring each stage’s listed inputs.',
+      '- **Mandatory honesty disclosure:** If the staged fallback is used, begin your final reply with a one-line disclosure that all stages ran sequentially in one shared chat context (no isolated subagents).',
     ],
     setupNote:
       'Requires Microsoft 365 Copilot Premium and usage-based billing with a spending policy that includes Cowork. Select Cowork in Microsoft Copilot; Auto subagents are a Frontier capability.',
@@ -185,6 +190,7 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     shortName: 'Microsoft Copilot Chat (Tasks)',
     promptMode: 'subagent',
     supportsSubagents: 'session-dependent',
+    conditionalSubagents: true,
     orchestrationNotes: (stepCount) => [
       `- Orchestrate this ${stepCount}-step workflow in **Microsoft Copilot Chat (Tasks)** using **Auto task coordination**.`,
       '- Use subagents when available in this session: delegate each step to a fresh subagent receiving only its listed allowed inputs verbatim.',
@@ -213,6 +219,7 @@ export const PLATFORMS: Record<PlatformId, PlatformProfile> = {
     shortName: 'Paid Microsoft Copilot Chat',
     promptMode: 'subagent',
     supportsSubagents: 'session-dependent',
+    conditionalSubagents: true,
     orchestrationNotes: (stepCount) => [
       `- Orchestrate this ${stepCount}-step workflow in **Paid Microsoft Copilot Chat** using fresh subagents when available, so each step sees only its listed allowed inputs verbatim.`,
       '- Never pass unselected options, raw brainstorming history, or coordinator commentary across step boundaries.',

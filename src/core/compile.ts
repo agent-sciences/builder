@@ -160,7 +160,11 @@ function stepModeLine(
   listSourceLabel?: string,
 ): string {
   if (step.kind === 'human') {
-    return 'Run in the **main session** and **pause for the user** — present the upstream options or artifact concisely, ask the user for their decision, and **STOP completely** (do not run later steps until the user replies). Once they reply, pass **only** the user’s chosen option or direction forward to downstream subagents (re-running upstream generation only if the user explicitly asks you to redo it).';
+    const handoff =
+      mode === 'conditional'
+        ? 'forward to downstream steps using the same conditional delegation or shared-context fallback'
+        : 'forward to downstream subagents';
+    return `Run in the **main session** and **pause for the user** — present the upstream options or artifact concisely, ask the user for their decision, and **STOP completely** (do not run later steps until the user replies). Once they reply, pass **only** the user’s chosen option or direction ${handoff} (re-running upstream generation only if the user explicitly asks you to redo it).`;
   }
   if (isMainSessionStep(step)) {
     return step.capabilities?.includes('image-generation')
@@ -512,7 +516,7 @@ export function compileStepPreview(
     incomingRetries,
     profile.promptMode === 'single-chat'
       ? 'single-chat'
-      : profile.supportsSubagents === 'session-dependent'
+      : profile.conditionalSubagents || profile.supportsSubagents === 'session-dependent'
         ? 'conditional'
         : 'subagent',
     profile.batchCap,
@@ -530,7 +534,7 @@ export function compileCompletePrompt(
   const isCodingAgent = profile.promptMode === 'coding-agent';
   const stepMode = singleChat
     ? 'single-chat'
-    : profile.supportsSubagents === 'session-dependent'
+    : profile.conditionalSubagents || profile.supportsSubagents === 'session-dependent'
       ? 'conditional'
       : 'subagent';
   const scratchDir = isCodingAgent
