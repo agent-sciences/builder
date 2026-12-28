@@ -32,6 +32,7 @@ type ChatLink = { label: string; href: string };
 
 /** Where the prompt goes once copied. Nothing is prefilled; the user pastes the prompt. */
 const DESTINATIONS: Record<PlatformId, { links: ChatLink[]; open?: string }> = {
+  'generic-agent': { links: [], open: 'Open your agent host.' },
   'chatgpt-paid': { links: [{ label: 'Open ChatGPT', href: 'https://chatgpt.com/' }] },
   'claude-paid': { links: [{ label: 'Open Claude', href: 'https://claude.ai/new' }] },
   'free-single-chat': {
